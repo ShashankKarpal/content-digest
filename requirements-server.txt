@@ -15,7 +15,7 @@ certifi==2026.11.20
 charset-normalizer==3.4.7
 idna==3.18
 lxml==6.1.1
-lxml_html_clean==0.4.5
+lxml_html_clean==0.4.7
 babel==2.18.0
 courlan==1.4.0
 dateparser==1.4.0
