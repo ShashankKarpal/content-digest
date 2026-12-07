@@ -156,7 +156,9 @@ screenshots/      UI screenshots
 
 ## Screenshots
 
-**Knowledge base on Mac.** Every saved link lands here summarized, with action pointers and auto-tags. (Screenshot taken before 2026-10; the Act / Later / Archive buttons it shows are retired.)
+Every image is marked SAMPLE VIEW. They are real screenshots with every private value (saved titles, summaries, counts, dates, addresses) replaced by a made-up one in the app's own font.
+
+**Knowledge base on Mac.** Every saved link lands here summarized, with action pointers and auto-tags.
 
 ![Knowledge base on Mac](screenshots/knowledge-base-mac.png)
 
@@ -168,17 +170,31 @@ screenshots/      UI screenshots
 
 ![Ask your KB on Mac](screenshots/ask-kb-mac.png)
 
-![Ask your KB on iPhone](screenshots/ask-kb-iphone.jpg)
+![Ask your KB on iPhone](screenshots/ask-kb-iphone.png)
 
-**Category filters.** One tap isolates a category; here, everything saved as an Idea.
+**Category filters.** One tap isolates a category; here, everything saved as a Tool.
 
-![Ideas filter on Mac](screenshots/ideas-filter-mac.png)
+![Tool filter on Mac](screenshots/tool-filter-mac.png)
 
-**Capture from the menu bar.** The brand icon lives in the Mac menu bar; Add URL takes a link, the pipeline does the rest.
+**Capture from the menu bar.** The brand icon lives in the Mac menu bar; its menu shows the last server check, and Add URL takes a link, the pipeline does the rest.
 
 | Menu bar | Add URL |
 | --- | --- |
 | ![Menu bar menu](screenshots/menubar-menu-mac.png) | ![Add URL dialog](screenshots/add-url-mac.png) |
+
+**Chrome extension.** The popup takes the exact URL to save; the options page holds the server address and token and tests the connection.
+
+| Popup | Options |
+| --- | --- |
+| ![Extension popup](screenshots/extension-popup-chrome.png) | ![Extension options](screenshots/extension-options-chrome.png) |
+
+**Save from the iPhone share sheet.** The Save to Content Digest Shortcut sits in the share sheet.
+
+![Save to Content Digest in the iPhone share sheet](screenshots/share-sheet-iphone.png)
+
+**Morning brief.** The slim email: every save from the last 24 hours, each with its title, its category and a two-line summary.
+
+![Morning brief email on iPhone](screenshots/brief-iphone.png)
 
 ## Roadmap
 
