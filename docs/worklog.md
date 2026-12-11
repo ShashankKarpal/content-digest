@@ -93,7 +93,7 @@ Append a dated note after every major session. Keep entries concise.
 
 ## 2026-08-17
 
-**Session type:** Security hardening + the resurfacing loop (kk2, post-audit build).
+**Session type:** Security hardening + the resurfacing loop (account 2, post-audit build).
 
 **What happened:**
 - Feature 4 (commit 90c6614): auth on every POST endpoint, token-gated /view with a derived session cookie, trusted-source guard (loopback/RFC1918/Tailscale CGNAT only), placeholder tokens treated as unset. Credential roll: new random 64-hex auth_token on both machines, Groq key emptied on both. Issue #2 closed. 14/14 isolated auth checks plus live verification with a save round-trip.
@@ -116,7 +116,7 @@ Append a dated note after every major session. Keep entries concise.
 - roadmap.md: v0.5 delivered section, killed list from the red team audit recorded, sign-off rule retired (dead protocol, owner decision 2026-08-17).
 - docs/ published to the public repo minus session-handoff.md, after a redaction pass (LAN and tailnet IPs, credential specifics, account identifiers).
 
-## 2026-09-02: security pass from the fleet audit (kk1 Cowork)
+## 2026-09-02: security pass from the fleet audit (account 1 Cowork)
 
 Read-only audit report in the owner's fleet roadmap inbox; fixes verified against a scratch copy of the server on a spare port before pushing (unauthenticated `/add` returns 401 and its inbox row carries `authed: false`; a 1.1 MB body returns 413; a cookie-authenticated POST with a foreign `Origin` returns 403 while the same request with a bearer token passes; the `/view` script block no longer contains a raw `</script>` when an item title does; `_reconcile_inbox()` returns nothing for unauthenticated rows).
 
@@ -201,7 +201,7 @@ Manifest bumped to 0.5.1. The options-page comment no longer tells the user to r
   and the roughly three queued captures in extension storage were left intact.
 - No commit and no push had occurred at handoff.
 
-## 2026-09-05: D6 weekly loop check, the measurement instrument (kk2 Cowork)
+## 2026-09-05: D6 weekly loop check, the measurement instrument (account 2 Cowork)
 
 Measurement phase, no product change. Live counts at start: 179 items, act 0,
 revisit 2, archive 147 (all by decay), 30 untouched; the server logged no
@@ -227,7 +227,7 @@ changed, so the 09-17 read could not tell an email tap from a deck action.
 - Retires the external weekly SSH loop-check task once the first row is
   written on the host; that task failed exactly when the host was offline.
 
-## 2026-09-05: D1 runtime watchdog (kk2 Cowork)
+## 2026-09-05: D1 runtime watchdog (account 2 Cowork)
 
 Second measurement instrument. The two capture outages in August were found
 by the user, days late, because nothing watched the path. Now:
@@ -260,7 +260,7 @@ by the user, days late, because nothing watched the path. Now:
   interval corrected to the measured 15 minutes (plist changed 2026-08-18,
   every doc still said 5).
 
-## 2026-09-05: small debts from the fleet audit, one commit (kk2 Cowork)
+## 2026-09-05: small debts from the fleet audit, one commit (account 2 Cowork)
 
 Behaviour-neutral for the loop; nothing the measurement can see.
 
@@ -277,7 +277,7 @@ Behaviour-neutral for the loop; nothing the measurement can see.
   (the unread `send_hour_dubai` and `send_minute_dubai` keys, audit B3, stay in
   the host's file until the owner removes them; not edited on the host).
 
-## 2026-09-05: explicit bind, shipped switched off (kk2 Cowork)
+## 2026-09-05: explicit bind, shipped switched off (account 2 Cowork)
 
 Audit A8 and the switchboard pattern: bind to named addresses instead of
 `0.0.0.0` plus a source regex. Shipped with the key absent, so nothing changes
@@ -299,7 +299,7 @@ would stop if that address were not listed.
   `lsof -nP -iTCP:7778 -sTCP:LISTEN` must show exactly the listed addresses and
   the phone must still save from both the tailnet and home Wi-Fi.
 
-## 2026-10-22: v0.6, decision 14 build (kk2 Claude Code)
+## 2026-10-22: v0.6, decision 14 build (account 2 Claude Code)
 
 Owner decision 14 (2026-09-30) plus the three red-team riders, one commit per
 item, each with a test and a control (the new test fails on the parent
@@ -321,7 +321,7 @@ brief; docs and version 0.6.
   host's Python minor version (3.14) in a scratch copy with a fake
   `secrets.json`.
 
-## 2026-10-22: live checks and the bind stall (kk2 Cowork)
+## 2026-10-22: live checks and the bind stall (account 2 Cowork)
 
 - Live checks with the owner: all four extension tests pass (wrong token
   refused and queued, changed address queued and delivered after the fix,
@@ -339,7 +339,7 @@ brief; docs and version 0.6.
   depends on resolver state; the fix removes the dependency either way.
 - `bind_addresses` parked by owner delegation (see todo.md).
 
-## 2026-10-30: extension 0.6.2, the three live-check follow-ups (kk2 Claude Code)
+## 2026-10-30: extension 0.6.2, the three live-check follow-ups (account 2 Claude Code)
 
 - Popup: a capture refused with 401 or 403 now says the token was rejected
   and points to Settings; missing settings point to Settings too; a network
@@ -366,7 +366,7 @@ brief; docs and version 0.6.
   Tests: 106 Python tests and 102 extension assertions, run from a
   `git archive` copy with a fake `secrets.json`.
 
-## 2026-10-30: extension 0.6.3, leak audit H3 and M4 (kk2 Claude Code)
+## 2026-10-30: extension 0.6.3, leak audit H3 and M4 (account 2 Claude Code)
 
 - H3: the extension's Open Content Digest sets the session cookie and opens
   plain `/view`; the Locked form posts; `/view?token=` links get a "please

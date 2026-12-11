@@ -82,7 +82,7 @@ Done when: user feels the app is working for them, not just collecting for them.
 
 ---
 
-## Delivered 2026-09-05 (measurement instruments; kk2, owner-delegated order, one commit each)
+## Delivered 2026-09-05 (measurement instruments; account 2, owner-delegated order, one commit each)
 
 - Weekly loop check: `state_changed_at` and `state_source` on every state change, `triage_log.jsonl`, `daily_brief.py --weekly`, Monday brief line plus the `loopcheck-history.txt` row written on the host, exclusion windows subtracted.
 - Runtime watchdog: `heartbeat.json`, `clients.json` via `X-Client`, richer `/health`, content-free request log, Host health line in the brief, no strikes on zero-contact days, Mac client as observer (two missed polls, one banner, marker on the icon, recovery banner); extension 0.6.1.

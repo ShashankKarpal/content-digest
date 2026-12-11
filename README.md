@@ -34,7 +34,7 @@
 - **Menu bar capture.** Click the icon, paste a URL, get a summary in seconds.
 - **iPhone share sheet.** A Shortcut posts to the server's authenticated endpoint.
 - **Chrome extension.** Click the icon, paste the exact URL, send. The popup reports honestly whether the item was saved, already saved, queued for retry, refused, or failed, and links straight to the knowledge base. Saving the current page with its rendered text (for logged-in-only pages such as Reddit and LinkedIn) and right-click capture remain as optional conveniences.
-- **Durable inbox.** Every authenticated link is logged to `inbox.json` before it is fetched, so a fetch that fails or a dropped request is re-queued by the next sweep. A request without the token is refused before anything is written (since 2026-11-25).
+- **Durable inbox.** Every authenticated link is logged to `inbox.json` before it is fetched, so a fetch that fails or a dropped request is re-queued by the next sweep. A request without a valid token or session cookie, or a cookie request sent from another site, is refused before anything is written (since 2026-11-25).
 - **Self-healing capture.** Fetch failures retry 10 minutes after the server starts and every 6 hours after that, up to 3 attempts; inbox URLs that never became items are re-queued on the same sweep.
 - **URL normalization.** Tracking parameters (`utm_*`, `fbclid`, `share_id`, `si`) are stripped before dedupe and storage.
 - **Canonical URL dedupe.** The same article saved twice stays one item.
@@ -47,8 +47,9 @@
 - **Reddit without API approval.** Threads and top comments from old.reddit.com, with the arctic-shift archive as automatic fallback.
 - **YouTube transcripts.** Pulled via `youtube-transcript-api`.
 - **X posts.** Fetched through fxtwitter.
+- **LinkedIn posts.** A dedicated handler reads the public post, resolving lnkd.in links first, and fails cleanly on the sign-in wall instead of saving it.
 - **Everything else via trafilatura.** Replaced the original regex extraction and made summaries materially cleaner.
-- **Reader-proxy fallback.** Blocked sites route through a reader proxy instead of failing.
+- **Reader-proxy fallback.** Blocked sites route through a reader proxy instead of failing (not LinkedIn or Reddit, which fail cleanly instead).
 - **Fetch failure guard.** If extraction fails, the model is never called and you get a clear notification instead of a fabricated summary.
 - **Summary self-check.** Right after each save, every name and number in the summary is looked up in the text the summary was made from, with no second model call. Anything not found is listed in the item's `summary_checked` and shown as a short note on its card ("Not found in the source text: ..."); the summary itself is never rewritten.
 - **What the post links to.** Right after each save, in the background, the server lists the links in the extracted text (for LinkedIn and Reddit that includes the top comments) with short links resolved, in the item's `artifact_urls`.
@@ -64,7 +65,7 @@
 
 ### Daily brief
 
-- **Slim morning email.** Sent at the time of the LaunchAgent that runs `daily_brief.py`: every save from the last 24 hours, newest first, each with its title (linked to the item), its category and a two-line summary. Nothing else.
+- **Slim morning email.** Sent at the time of the LaunchAgent that runs `daily_brief.py`: every save from the last 24 hours, newest first, each with its title (linked to the saved page), its category and a two-line summary, plus the host-health line below when it applies. On a day with no saves it says so.
 - **Monthly harvest.** Once a month, outside this app, a harvest reads the knowledge base (categories, `artifact_urls`, `summary_checked`) and picks the few saves worth acting on. The app's part is to keep every save visible and well labelled; nothing is archived or pushed back at you one item at a time.
 - **Host-health warning.** The brief adds one warning line when saves or authenticated client contact stop for 48 hours.
 
@@ -86,7 +87,7 @@
 
 ## Install
 
-Requires: Python 3.11 or later, Ollama running locally, Homebrew.
+Requires: macOS, Python 3.14 (the version the author's server and menu bar client run on), Ollama on the machine that runs `server.py`, Homebrew.
 
 ```bash
 git clone https://github.com/ShashankKarpal/content-digest.git
@@ -98,28 +99,27 @@ python3 server.py                   # the server (port 7778)
 python3 client.py                   # optional: the menu bar client
 ```
 
+The server and the menu bar client can run on different Macs. The client machine needs `local_settings.py` (the server address; without it the client uses 127.0.0.1:7778) and a `secrets.json` with the same `auth_token`. This repo ships no LaunchAgents: to start the server at login, send the brief each morning or keep the client running, add your own. macOS shows the client's banners only when it runs from an app bundle; the author's runs as Content Digest Menu.app.
+
 ## Configuration
 
-Copy `secrets.example.json` to `secrets.json` and fill it in. `secrets.json` and `config.json` are gitignored and never committed.
+Copy `secrets.example.json` to `secrets.json` and set `auth_token` to a long random string. The server and the menu bar client read only `auth_token` from this file; the SMTP keys go in `config.json` (below). `secrets.json` and `config.json` are gitignored and never committed.
 
 ```json
 {
-  "auth_token": "YOUR_TOKEN_HERE",
-  "smtp_user": "YOUR_EMAIL_HERE",
-  "smtp_password": "YOUR_APP_PASSWORD_HERE",
-  "recipient": "YOUR_EMAIL_HERE"
+  "auth_token": "YOUR_TOKEN_HERE"
 }
 ```
 
 Set the server address in `local_settings.py` (also gitignored) as `SERVER = "http://..."`. That file is read by the menu bar client only; the server ignores it, so an `OLLAMA_URL` there does nothing (Ollama is always `localhost:11434` on the machine that runs `server.py`). Never commit a LAN, tailnet, or VPN address.
 
-The daily brief reads SMTP settings from `config.json` (gitignored): `smtp_user`, `smtp_password`, `recipient`. Any other key is ignored (an old `server_base` key does nothing now); the send time is set by the LaunchAgent that runs `daily_brief.py`, not by the file. Act / Later / Archive links in briefs sent before the change open a short "this link has been retired" page and change nothing.
+The daily brief reads SMTP settings from `config.json` (gitignored): `smtp_user`, `smtp_password`, `recipient`. The brief is sent through Gmail (smtp.gmail.com, port 465, certificate checked), so `smtp_user` is a Gmail address and `smtp_password` is a Gmail app password. Any other key is ignored (an old `server_base` key does nothing now); the send time is set by the LaunchAgent that runs `daily_brief.py`, not by the file. Act / Later / Archive links in briefs sent before the change open a short "this link has been retired" page and change nothing.
 
 Real credentials live only on local machines. Nothing in this repository holds a working secret.
 
 ## Network exposure
 
-By default the server binds `0.0.0.0:7778` but refuses any connection that does not come from loopback, an RFC1918 private range, or the Tailscale CGNAT block (100.64/10); with `bind_addresses` in its config it listens on those addresses only, so the kernel refuses every other interface (the serving host runs with loopback plus its tailnet address since 2026-11-25, so a capture sent to its home LAN address is refused). Every POST endpoint, including `/delete` and `/ask`, requires the bearer token or a valid session cookie, and the knowledge base at `/view` is locked behind a one-time unlock per browser: the Locked page asks for the token once, posts it, and sets a year-long session cookie (the token itself is never stored in the browser). The token never goes in a URL: the menu bar client opens plain `/view` (since 2026-09-05), the Chrome extension signs the browser in with the same session cookie and opens plain `/view` (since 0.6.3), and an old `/view?token=` link gets the sign-in page instead of signing in. A POST with a negative, malformed or missing `Content-Length` is refused before its body is read, and the page fetcher connects only to an address it has checked (no DNS rebinding). Placeholder token values are treated as no token at all: the server rejects everything until a real random token is set.
+By default the server binds `0.0.0.0:7778` but refuses any connection that does not come from loopback, an RFC1918 private range, or the Tailscale CGNAT block (100.64/10); with `bind_addresses` in its config it listens on those addresses only, so the kernel refuses every other interface (the serving host runs with loopback plus its tailnet address since 2026-11-25, so a capture sent to its home LAN address is refused). Every POST endpoint, including `/delete` and `/ask`, requires the bearer token or a valid session cookie, and a cookie request must come from the knowledge base page itself (same origin), and the knowledge base at `/view` is locked behind a one-time unlock per browser: the Locked page asks for the token once, posts it, and sets a year-long session cookie (the token itself is never stored in the browser). The token never goes in a URL: the menu bar client opens plain `/view` (since 2026-09-05), the Chrome extension signs the browser in with the same session cookie and opens plain `/view` (since extension 0.6.3), and an old `/view?token=` link gets the sign-in page instead of signing in. A POST with a negative, malformed or missing `Content-Length` is refused before its body is read, and the page fetcher connects only to an address it has checked (no DNS rebinding). Placeholder token values are treated as no token at all: the server rejects everything until a real random token is set.
 
 Optional explicit bind (off by default): add `"bind_addresses": ["127.0.0.1", "100.x.y.z"]` to `config.json` and the server listens on exactly those addresses instead of `0.0.0.0`, so traffic from any other interface is refused by the kernel before the allowlist is even consulted. Each address is retried for up to two minutes at startup because a tailnet address can appear a few seconds after login; an address that never binds is skipped, and if none binds the server falls back to `0.0.0.0` with a warning so capture stays up. List your home LAN address too if the phone saves over Wi-Fi.
 
@@ -137,7 +137,7 @@ Still: do not port-forward this, and prefer a tailnet (Tailscale) for remote acc
 
 If the server cannot be reached at all (phone off the tailnet, host down), Shortcuts stops with its own error, which is the loud failure you want. The `X-Client` header is optional; it lets the server count the phone as a live client for the host-health line.
 
-**Chrome extension.** Open `chrome://extensions`, enable Developer mode, Load unpacked, select `extension/`. Set your server URL and auth token in the extension options, then use Test connection. Clicking the toolbar icon opens a popup with an empty URL field: paste the exact URL you want summarized and click Send to Content Digest. The popup immediately says the item was sent and Content Digest is working on it, then reports the real outcome: saved, already saved, queued for retry (server unreachable or token rejected; nothing is discarded), refused, or failed. The summary normally appears in Content Digest within about a minute, depending on the server. Open Content Digest jumps to the knowledge base. Save current page and the right-click Save to Content Digest menu are optional conveniences; on LinkedIn the right-click path uses LinkedIn's own Copy link to post action to find the post permalink. Feed and container pages such as `linkedin.com/feed/` are refused rather than saved as items. Upgrades preserve the existing local settings and keep the one-time 0.5.1 purge of Chrome's synced copy.
+**Chrome extension.** Open `chrome://extensions`, enable Developer mode, Load unpacked, select `extension/`. Set your server URL and auth token in the extension options, then use Test connection. Clicking the toolbar icon opens a popup with an empty URL field: paste the exact URL you want summarized and click Send to Content Digest. The popup immediately says the item was sent and Content Digest is working on it, then reports the real outcome: saved, already saved, queued, with nothing discarded: a capture that could not reach the server is retried every 15 minutes, and one refused for its token or missing settings waits until you save Settings or a later capture succeeds, refused, or failed. The summary normally appears in Content Digest within about a minute, depending on the server. Open Content Digest jumps to the knowledge base. Save current page and the right-click Save to Content Digest menu are optional conveniences; on LinkedIn the right-click path uses LinkedIn's own Copy link to post action to find the post permalink. Feed and container pages such as `linkedin.com/feed/` are refused rather than saved as items. Upgrades preserve the existing local settings and keep the one-time purge of Chrome's synced copy (added in extension 0.5.1).
 
 ## Project structure
 
@@ -201,30 +201,41 @@ Every image is marked SAMPLE VIEW. They are real screenshots with every private 
 | Version | Goal | Status |
 |---|---|---|
 | v0.1 | Frictionless capture and trustworthy summaries | Shipped |
-| v0.2 | Return loop: digest email and item states | Shipped |
+| v0.2 | Return loop: digest email and item states | Shipped; item states retired in v0.6 |
 | v0.3 | Search, timezone-aware timestamps, reader-proxy fallback | Shipped |
 | v0.4 | Reddit, extractor registry, ask-your-KB, Chrome extension | Shipped |
 | v0.5 | Close the loop: auth everywhere, a backlog email with one-tap state links, a review deck, auto-archive | Shipped; all but auth retired in v0.6 |
 | v0.6 | Capture and knowledge base: everything visible again, slim brief, Tool category, safe short links, links each post points to, summary self-check, local models only | Shipped |
 | v1 | Personalization: surface content based on what you act on | Parked: the act and archive signal it needed was retired in v0.6 (decision 14); revisit only with a new signal |
 
+No new features scheduled; small fixes only. Parked, with no target version: a save-to-digest MCP server (`/add` and `/ask` as tools), a push channel for content-free health alerts, host failover, and a native Swift menu bar client. Dropped: topic clustering, bulk harvest of LinkedIn saved posts, export to Notion or Obsidian, and multi-user digests. Details: [docs/roadmap.md](docs/roadmap.md).
+
+## Latest changes
+
+There are no tagged releases. The server reports v0.6 and the Chrome extension is 0.6.3. Full history: [docs/worklog.md](docs/worklog.md) and [docs/decision-log.md](docs/decision-log.md).
+
+- 2026-11-25: a capture without a valid token, or a cookie request from another site, is refused before anything is written to the inbox. The serving host's packages are pinned in requirements-server.txt, and deploys accept only signed commits.
+- 2026-10-30: the token never appears in a URL. /health without the token says only ok and the version. Bad Content-Length values are refused, and page fetches dial only checked addresses. Chrome extension 0.6.3.
+- 2026-10-22: v0.6 (decision 14). Triage and resurfacing retired, every item visible again, slim brief, Tool category, safe short links, summary self-check, local models only.
+
 ## Deployment
 
-The always-on M1 is the runtime host. It runs a git clone of this repo at `~/content-digest` plus an auto-deploy agent (`com.shashank.autodeploy`, every 15 minutes since 2026-08-18; earlier docs said 5): fetch origin, hard-reset to the upstream branch on change, `py_compile` sanity check, then restart the server LaunchAgent. A failed compile logs to `~/autodeploy.log` and leaves the running service untouched. Any commit restarts the server, including documentation-only ones.
+The author runs the server on an always-on Mac that deploys from GitHub on its own. Every 15 minutes it fetches origin. When main has moved and every new commit carries a good SSH signature from the owner's key (or the owner accepted it by hand after review), it hard-resets to the new commit, runs a `py_compile` check and restarts the server. An unsigned commit, or one made on GitHub's website, is not deployed and the old code keeps running; a failed compile also leaves the running service untouched. Any deployed commit restarts the server, documentation-only ones included.
 
-To ship: commit and push to GitHub from the dev machine. Never edit code on the M1; the next deploy cycle overwrites it by design. Runtime data (`knowledge.json`, `secrets.json`, and friends) is gitignored and survives deploys.
+To ship: commit on main (commits are signed) and push to GitHub from the development machine. No other branch is pushed. Never edit code on the serving host; the next deploy overwrites it. Runtime data (`knowledge.json`, `secrets.json`, and friends) is gitignored and survives deploys.
 
 ## Known limitations
 
 - The local model must be reachable for summarization; while it is down, saves wait in the failures list and are retried.
 - The Shortcut, the extension and the menu bar client reach the server at a fixed address. A LAN address changes when the server's network changes; a tailnet address does not, so prefer the tailnet.
 - YouTube videos without transcripts hit the fetch failure guard rather than guessing from the title.
-- LinkedIn saved-post harvesting is not built; the Chrome extension captures one post at a time by right-click or pasted permalink.
+- Bulk harvesting of LinkedIn saved posts is not planned (dropped in the 2026-08-17 review); the Chrome extension captures one post at a time by right-click or pasted permalink.
 - No TLS; see Network exposure above.
+- Dates on cards and the brief's 24-hour window use a fixed UTC+4 (Dubai) offset; there is no time zone setting.
 
 ## Privacy
 
-Saved items, summaries, embeddings, and the knowledge base live in plain files on your own machine, and only a local model ever reads the text of what you save. Two things leave the machine: fetching the pages you save (blocked sites route via the reader proxy), and the morning brief email over SMTP. Leave the SMTP settings out of `config.json` and no brief is sent.
+Saved items, summaries, embeddings, and the knowledge base live in plain files on the server machine, and only a local model ever reads the text of what you save. What leaves the machine: the fetches for the links you save, including three third-party helpers that learn which post or page you saved (api.fxtwitter.com for X posts, the arctic-shift archive when old.reddit.com fails, and the r.jina.ai reader proxy for blocked pages); the morning brief over Gmail SMTP; and, from your browser, the Montserrat font that the knowledge base page loads from Google Fonts. Leave the SMTP settings out of `config.json` and no brief is sent.
 
 ## License
 

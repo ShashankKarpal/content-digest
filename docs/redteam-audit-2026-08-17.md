@@ -1,10 +1,10 @@
 # Content Digest App: Red Team Audit and Top 5 Feature Decision
 
-Date: 2026-08-17. Account: kk2 (identity verified via bridge brief, org id redacted). Run type: read-only hostile audit. Repo: content-digest-app (local working copy), remote ShashankKarpal/content-digest-app (public, MIT).
+Date: 2026-08-17. Account: 2 (identity verified via bridge brief, org id redacted). Run type: read-only hostile audit. Repo: content-digest-app (local working copy), remote ShashankKarpal/content-digest-app (public, MIT).
 
 Confidence labels: VERIFIED (read in a file or command output), INFERRED (reasoned from evidence), UNVERIFIED (cannot confirm from this machine). Every claim carries its source.
 
-Bridge context: no handoff for this project has ever existed (`bridge.py brief --as kk2 --project content-digest-app`: "none exists yet", VERIFIED). No kk2 session log mentions this repo; all four prior session logs on it are kk1 (`grep -ril content-digest _claude-chats/`, VERIFIED). kk2 has never touched this repo before this audit (INFERRED from the absence of any kk2 trace). Backup health: ok, last success 4h before this run (bridge brief output, VERIFIED).
+Bridge context: no handoff for this project has ever existed (`bridge.py brief --as <account 2> --project content-digest-app`: "none exists yet", VERIFIED). No account 2 session log mentions this repo; all four prior session logs on it are account 1 (`grep -ril content-digest _claude-chats/`, VERIFIED). account 2 has never touched this repo before this audit (INFERRED from the absence of any account 2 trace). Backup health: ok, last success 4h before this run (bridge brief output, VERIFIED).
 
 ---
 

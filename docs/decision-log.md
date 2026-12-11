@@ -162,7 +162,7 @@ Decision (the owner's words, from the 2026-09-30 decision record):
 > - Auto-archive decay: turn it off, and restore every item that decay archived. Nothing was archived by hand (manual archive 0 across 233 items), so no owner state changes.
 > - Capture fixes in the same build: resolve lnkd.in short links and store the post's own permalink instead of a /feed/ address; add a Tool category for things people built; add a summary self-check step.
 > - Failures list: clear the three 2026-09-03 extension-test rows.
-> - Monthly harvest: a kk1 Cowork scheduled task on the 1st of every month at 09:00 Dubai time prepares a harvest pack and sends Shanky a Slack DM with the exact CLI launch command. First run 2026-11-01, covering everything saved after 2026-09-29 19:25 +04.
+> - Monthly harvest: an account 1 Cowork scheduled task on the 1st of every month at 09:00 Dubai time prepares a harvest pack and sends Shanky a Slack DM with the exact CLI launch command. First run 2026-11-01, covering everything saved after 2026-09-29 19:25 +04.
 
 How it shipped (2026-10, v0.6), where it differs from the words above:
 - The summary self-check uses no model. A red-team review ruled out a second
