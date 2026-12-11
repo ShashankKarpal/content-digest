@@ -66,7 +66,6 @@
 ### Daily brief
 
 - **Slim morning email.** Sent at the time of the LaunchAgent that runs `daily_brief.py`: every save from the last 24 hours, newest first, each with its title (linked to the saved page), its category and a two-line summary, plus the host-health line below when it applies. On a day with no saves it says so.
-- **Monthly harvest.** Once a month, outside this app, a harvest reads the knowledge base (categories, `artifact_urls`, `summary_checked`) and picks the few saves worth acting on. The app's part is to keep every save visible and well labelled; nothing is archived or pushed back at you one item at a time.
 - **Host-health warning.** The brief adds one warning line when saves or authenticated client contact stop for 48 hours.
 
 ### Health
@@ -206,9 +205,9 @@ Every image is marked SAMPLE VIEW. They are real screenshots with every private 
 | v0.4 | Reddit, extractor registry, ask-your-KB, Chrome extension | Shipped |
 | v0.5 | Close the loop: auth everywhere, a backlog email with one-tap state links, a review deck, auto-archive | Shipped; all but auth retired in v0.6 |
 | v0.6 | Capture and knowledge base: everything visible again, slim brief, Tool category, safe short links, links each post points to, summary self-check, local models only | Shipped |
-| v1 | Personalization: surface content based on what you act on | Parked: the act and archive signal it needed was retired in v0.6 (decision 14); revisit only with a new signal |
+| v1 | Personalization: surface content based on what you act on | Dropped (owner, 2026-12-11): needs the act/archive signal of the v0.5 loop, retired by decision 14 (2026-09-30) |
 
-No new features scheduled; small fixes only. Parked, with no target version: a save-to-digest MCP server (`/add` and `/ask` as tools), a push channel for content-free health alerts, host failover, and a native Swift menu bar client. Dropped: topic clustering, bulk harvest of LinkedIn saved posts, export to Notion or Obsidian, and multi-user digests. Details: [docs/roadmap.md](docs/roadmap.md).
+No new features scheduled; small fixes only. Parked, with no target version: a save-to-digest MCP server (`/add` and `/ask` as tools), a push channel for content-free health alerts, host failover, and a native Swift menu bar client. Dropped: personalization, topic clustering, bulk harvest of LinkedIn saved posts, export to Notion or Obsidian, and multi-user digests. Details: [docs/roadmap.md](docs/roadmap.md).
 
 ## Latest changes
 
@@ -216,7 +215,7 @@ There are no tagged releases. The server reports v0.6 and the Chrome extension i
 
 - 2026-11-25: a capture without a valid token, or a cookie request from another site, is refused before anything is written to the inbox. The serving host's packages are pinned in requirements-server.txt, and deploys accept only signed commits.
 - 2026-10-30: the token never appears in a URL. /health without the token says only ok and the version. Bad Content-Length values are refused, and page fetches dial only checked addresses. Chrome extension 0.6.3.
-- 2026-10-22: v0.6 (decision 14). Triage and resurfacing retired, every item visible again, slim brief, Tool category, safe short links, summary self-check, local models only.
+- 2026-10-22: v0.6 (decision 14). The one-at-a-time review loop retired, every item visible again, slim brief, Tool category, safe short links, summary self-check, local models only.
 
 ## Deployment
 

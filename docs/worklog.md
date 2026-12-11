@@ -391,3 +391,32 @@ brief; docs and version 0.6.
 - `/security-review`: no finding in the new code; it found an older gap in
   the same guard (a tailnet address in IPv6 form passed), fixed after the
   review rounds.
+
+## 2026-12-11: lxml_html_clean 0.4.7 and small doc fixes (account 2 Claude Code)
+
+- requirements-server.txt: lxml_html_clean 0.4.5 to 0.4.7 (GitHub advisories
+  GHSA-vfhw-gfwp-vxfj and GHSA-5gvf-7wqf-r4cv, both on the Cleaner). How the
+  server uses it: no code here imports it or calls a Cleaner; trafilatura
+  imports jusText, whose only Cleaner call (its preprocessor) trafilatura
+  never reaches, and the server keeps only trafilatura's plain text. So the
+  exposure was low; the pin moves anyway.
+- Proof in fresh Python 3.14 venvs from the pins, tests from a `git archive`
+  copy with a fake `secrets.json`: before, 145 run and 1 failure (the README
+  docs test, from the 2026-12 README round's "Latest changes" line); after,
+  145 OK and the extension suite 121 passed.
+- README: the Monthly harvest bullet is gone (the harvest is outside this
+  app), and the v0.6 "Latest changes" line says "the one-at-a-time review
+  loop retired", so the README test that forbids the retired words passes
+  again (the test is unchanged). docs/roadmap.md: personalization moved from
+  the parking lot to a new Dropped list (decision 14). docs/architecture.md:
+  the host label is now "the server Mac".
+- The serving host's installed package is not changed by a deploy; its
+  install waits for a sitting with the owner present.
+- `/code-review medium`, one round (7 findings, all in the docs; no code
+  change in this round). Fixed: the README v1 row and the roadmap now both
+  say Dropped (owner, 2026-12-11), with a decision-log entry, and the old v1
+  section points to it; requirements-server.txt says the serving host still
+  runs 0.4.5, and its "only jusText imports it" line is backed by a search
+  of the installed packages (justext/core.py is the only hit; none in this
+  repo). Kept by the owner's brief: the Monthly harvest bullet stays out of
+  the README (docs/architecture.md still names the harvest fields).

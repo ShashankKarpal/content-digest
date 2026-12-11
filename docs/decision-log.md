@@ -1,5 +1,22 @@
 # docs/decision-log.md
 
+## 2026-12-11 | Roadmap | Personalization dropped
+
+Context: The v1 personalization item (patterns in what the user acts on
+versus archives) needed weeks of act and archive signal from the v0.5
+review loop. Decision 14 (2026-09-30) retired that loop, so the signal no
+longer exists; the item sat in the parking lot and the README called it
+parked.
+
+Decision: Dropped. docs/roadmap.md lists it under "Dropped", and the
+README v1 row says Dropped.
+
+Reason: Owner decision in the 2026-12-11 small-fixes round brief: "needs
+the act/archive signal of the v0.5 loop, retired by decision 14
+(2026-09-30)."
+
+---
+
 ## 2026-11-25 | Deploy | Signed commits on main only; no other branch is pushed
 
 Context: From 2026-11-25 the serving host deploys a new commit only when

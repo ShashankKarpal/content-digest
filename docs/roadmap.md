@@ -48,6 +48,9 @@ Done when: user does not feel overwhelmed by backlog and regularly archives or a
 ---
 
 ## v1: Feel Like a Thoughtful Assistant
+
+Dropped 2026-12-11 (owner): see "Dropped" below. Kept as history.
+
 **Behavior to prove:** The app understands what the user actually cares about.
 
 Priorities:
@@ -102,6 +105,10 @@ The read: act and manual archive stayed at 0 every week of the measurement phase
 
 Save-to-digest MCP (`/add` and `/ask` as MCP tools; the 2026-09-02 SSRF fixes are its precondition), push channel (local banners already ship; ntfy only for content-free health alerts), host failover (only if outages become weekly). Off-tailnet triage is dropped with triage.
 
+## Dropped (owner, 2026-12-11)
+
+- Personalization from state patterns (v1 direction: what gets acted on vs archived). Dropped: needs the act/archive signal of the v0.5 loop, retired by decision 14 (2026-09-30).
+
 ---
 
 ## Killed (red team audit 2026-08-17; do not resurrect without new evidence)
@@ -114,7 +121,6 @@ Save-to-digest MCP (`/add` and `/ask` as MCP tools; the 2026-09-02 SSRF fixes ar
 
 ## Parking Lot (No Version Assigned Yet)
 
-- Personalization from state patterns (v1 direction: what gets acted on vs archived). Data-gated: requires weeks of real act/archive signal from the v0.5 loop before it is buildable at all.
 - Native Swift menu bar client (deferred by the audit: multi-session build; revisit as the v1 flagship once the loop is proven in use).
 
 ---
