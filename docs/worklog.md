@@ -420,3 +420,32 @@ brief; docs and version 0.6.
   of the installed packages (justext/core.py is the only hit; none in this
   repo). Kept by the owner's brief: the Monthly harvest bullet stays out of
   the README (docs/architecture.md still names the harvest fields).
+
+## 2026-12-15 (request log: no crash on a malformed request)
+
+- server.py log_request read self.path and self.headers, but http.server
+  answers a request line it cannot parse (400, 414) before it sets path, and
+  an over-long header line (431) before it sets headers. Such a request ended
+  in an AttributeError traceback in the error log, and the client got no
+  answer: 2 tracebacks on the serving host, the last one 2026-12-05. Both
+  now get their 4xx answer and one log line, with "-" for what is not known,
+  for example `[req] - - 400 client=-`.
+- `/code-review medium`, three rounds, found older gaps in the same line, all
+  fixed here: a first word that is no method was logged as sent, and so was
+  any target, such as `GET http://user:pass@host/page`, `/view&token=...` or a
+  pasted `/example.com/page`. The log now names a method or a path only when
+  this server serves it (LOGGED_PATHS), and shows "-" for the rest. The cost:
+  a HEAD, or a probe for a page that does not exist, shows as "-" with its
+  status, no longer by name.
+- Security review: no findings. It noted, outside this change, that other log
+  lines in server.py print the first 60 characters of a saved URL; not
+  changed here.
+- The log rule is unchanged: method, path without query, status, X-Client;
+  never a URL or a token.
+- tests/test_request_log.py, 8 tests over a raw socket; one reads the routes
+  out of server.py and checks each is logged by name, so a new route missing
+  from the list fails it. Red on the old code, green after; seven deliberate
+  breaks each turn it red (query kept, path or headers read unguarded, client
+  name as sent, any method, any target with a slash, a route not listed).
+- Tests: 145 before, 153 after; extension suite 121. README: no visible
+  change. docs/architecture.md: no change to the system's shape.

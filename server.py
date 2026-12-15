@@ -142,6 +142,13 @@ MAX_BODY_BYTES = 1_000_000     # cap on a POST body (extension captures are <= 2
 # /state and /deck/skip: the card-level triage buttons and the deck (decision 14).
 RETIRED_POST_PATHS = frozenset({"/state", "/deck/skip"})
 
+# The only paths the request log names. Anything else is logged as "-": it can
+# be a pasted address, a login or a token (tests/test_request_log.py checks
+# that every route in this file is listed).
+LOGGED_PATHS = RETIRED_POST_PATHS | {
+    "/", "/view", "/triage", "/failures", "/manifest.webmanifest", "/add",
+    "/add_sync", "/ask", "/retry", "/delete", "/failures/delete"}
+
 
 def _js(obj):
     """JSON for inlining inside a <script> block: json.dumps does not escape
@@ -1784,14 +1791,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_request(self, code="-", size="-"):
         """Content-free request log: method, path without query, status, and
-        the X-Client header. Never the URL being saved, never a token. Health
+        the X-Client header. Never the URL being saved, never a token, and "-"
+        for a method or a path this server does not serve. Health
         polls and static assets are skipped so the log stays readable."""
-        path = self.path.split("?", 1)[0]
+        # The base class answers a request line it cannot parse before it sets
+        # path, and an over-long header line before it sets headers.
+        path = getattr(self, "path", "-").split("?", 1)[0]
         if path == "/health" or path.startswith("/assets/"):
             return
-        client = self.headers.get("X-Client", "").strip().lower()
+        if path not in LOGGED_PATHS:
+            path = "-"
+        method = self.command if hasattr(self, f"do_{self.command}") else "-"
+        headers = getattr(self, "headers", None)
+        client = headers.get("X-Client", "").strip().lower() if headers else ""
         client = client if client in KNOWN_CLIENTS else ("other" if client else "-")
-        print(f"[req] {self.command} {path} {code} client={client}", flush=True)
+        print(f"[req] {method} {path} {code} client={client}", flush=True)
 
 
 if __name__ == "__main__":
