@@ -45,13 +45,13 @@
 
 - **Source-aware extractor registry.** Per-source handlers rather than one parser for everything.
 - **Reddit without API approval.** Threads and top comments from old.reddit.com, with the arctic-shift archive as automatic fallback.
-- **YouTube transcripts.** Pulled via `youtube-transcript-api`.
+- **YouTube transcripts.** Pulled via `youtube-transcript-api`: English captions first, else another language translated to English by YouTube, else the original language as it is. The summary is written in English either way.
 - **X posts.** Fetched through fxtwitter.
 - **LinkedIn posts.** A dedicated handler reads the public post, resolving lnkd.in links first, and fails cleanly on the sign-in wall instead of saving it.
 - **Everything else via trafilatura.** Replaced the original regex extraction and made summaries materially cleaner.
 - **Reader-proxy fallback.** Blocked sites route through a reader proxy instead of failing (not LinkedIn or Reddit, which fail cleanly instead).
 - **Fetch failure guard.** If extraction fails, the model is never called and you get a clear notification instead of a fabricated summary.
-- **Summary self-check.** Right after each save, every name and number in the summary is looked up in the text the summary was made from, with no second model call. Anything not found is listed in the item's `summary_checked` and shown as a short note on its card ("Not found in the source text: ..."); the summary itself is never rewritten.
+- **Summary self-check.** Right after each save, every name and number in the summary is looked up in the text the summary was made from, with no second model call. (Names are not looked up when a third or more of the text is in another script, such as Hindi captions.) Anything not found is listed in the item's `summary_checked` and shown as a short note on its card ("Not found in the source text: ..."); the summary itself is never rewritten.
 - **What the post links to.** Right after each save, in the background, the server lists the links in the extracted text (for LinkedIn and Reddit that includes the top comments) with short links resolved, in the item's `artifact_urls`.
 
 ### Knowledge base
@@ -213,6 +213,7 @@ No new features scheduled; small fixes only. Parked, with no target version: a s
 
 There are no tagged releases. The server reports v0.6 and the Chrome extension is 0.6.3. Full history: [docs/worklog.md](docs/worklog.md) and [docs/decision-log.md](docs/decision-log.md).
 
+- 2026-12-17: YouTube videos with captions in any language can be saved, not only English ones, and a link that YouTube blocks for a while is retried.
 - 2026-11-25: a capture without a valid token, or a cookie request from another site, is refused before anything is written to the inbox. The serving host's packages are pinned in requirements-server.txt, and deploys accept only signed commits.
 - 2026-10-30: the token never appears in a URL. /health without the token says only ok and the version. Bad Content-Length values are refused, and page fetches dial only checked addresses. Chrome extension 0.6.3.
 - 2026-10-22: v0.6 (decision 14). The one-at-a-time review loop retired, every item visible again, slim brief, Tool category, safe short links, summary self-check, local models only.
@@ -227,7 +228,7 @@ To ship: commit on main (commits are signed) and push to GitHub from the develop
 
 - The local model must be reachable for summarization; while it is down, saves wait in the failures list and are retried.
 - The Shortcut, the extension and the menu bar client reach the server at a fixed address. A LAN address changes when the server's network changes; a tailnet address does not, so prefer the tailnet.
-- YouTube videos without transcripts hit the fetch failure guard rather than guessing from the title.
+- YouTube videos without captions in any language hit the fetch failure guard rather than guessing from the title.
 - Bulk harvesting of LinkedIn saved posts is not planned (dropped in the 2026-08-17 review); the Chrome extension captures one post at a time by right-click or pasted permalink.
 - No TLS; see Network exposure above.
 - Dates on cards and the brief's 24-hour window use a fixed UTC+4 (Dubai) offset; there is no time zone setting.

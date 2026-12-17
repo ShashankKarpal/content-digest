@@ -502,3 +502,39 @@ brief; docs and version 0.6.
   python3.14 environment from requirements-server.txt; extension suite 121.
   README: no visible change. docs/architecture.md: no change to the system's
   shape.
+
+## 2026-12-17 (YouTube captions in any language)
+
+- Cause, proven live: the app asked YouTube for English captions only. The
+  video that failed has one caption track, Hindi and auto-generated, and
+  YouTube offers no translation for it.
+- Order (owner): English captions (en, then en-GB and the like); otherwise
+  another language translated to English by YouTube, the spoken language
+  first; otherwise the original language as it is. A track that cannot be
+  read, or holds only sound labels ("[Music]"), gives way to the next. No
+  captions at all fails as before.
+- A refused translation is not a reason to wait: YouTube refused every
+  translation asked for in the live tests (429) while it served the same
+  video's own captions. Expect the original language more often than a
+  translation.
+- The prompt now asks for English. Measured on the serving host's model
+  without it: Hindi captions gave English, Spanish and Japanese ones stayed
+  as they were, and French ones gave a Chinese summary 3 times out of 3. With
+  it: 27 of 27 in English (Hindi, Spanish, Japanese, French, English).
+- For captions only, the junk check counts each character of a script without
+  spaces (Japanese, Chinese, Thai) as a word, and 80 of them are enough; a
+  short video failed as "too short" before. Web pages are judged as before.
+- The summary check skips names when a third or more of the text is in another
+  script, and reads the digits of other scripts. Known and accepted: for
+  captions in German or Spanish, a place name put into English can still show
+  as not found, as it does for articles in those languages, and so can a
+  number that Japanese or Chinese captions write in characters.
+- Requests to YouTube's caption service have a 20 second limit; there was
+  none. No answer in time, one that stops halfway, and a server error (5xx)
+  are retried later.
+- `/code-review medium`, three rounds: 17 findings, 15 fixed here, the 2
+  above accepted. Security review (before the last round's fixes): no findings.
+- tests/test_youtube_captions.py, 27 tests: 22 red on the old code, 5 that
+  keep today's behavior green on both. Tests: 172 before, 199 after, in a fresh python3.14 environment from
+  requirements-server.txt; extension suite 121. README: Features, Latest
+  changes and Known limitations updated.

@@ -1,5 +1,26 @@
 # docs/decision-log.md
 
+## 2026-12-17 | Extraction | YouTube captions in any language
+
+Context: The YouTube handler asked for English captions only. A video with
+auto-generated Hindi captions, and nothing else, failed like a video without
+captions.
+
+Decision: English captions first; otherwise another language translated to
+English by YouTube; otherwise the original language as it is. A video
+without any captions still fails. A refused translation falls through to the
+original language at once and is not retried.
+
+Reason: Owner decision, 2026-12-17. The fall-through is from a live test:
+YouTube refused the translation (429) while it served the same video's own
+captions, so waiting for the translation could lose the save.
+
+Follows from it: the summary is asked for in English whatever the language of
+the content, web pages included, because the local model otherwise answers in
+the source language or in another one (docs/worklog.md, 2026-12-17).
+
+---
+
 ## 2026-12-11 | Roadmap | Personalization dropped
 
 Context: The v1 personalization item (patterns in what the user acts on

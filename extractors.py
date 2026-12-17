@@ -598,11 +598,68 @@ class RetryLater(Exception):
 # youtube_transcript_api exception names for "YouTube refused this caller
 # for now". Matched by name along the class chain so a library upgrade that
 # moves or subclasses them (IpBlocked is a RequestBlocked in 1.x) still counts.
-_YOUTUBE_BLOCK_NAMES = {"RequestBlocked", "IpBlocked", "TooManyRequests"}
+# The last three are the requests exceptions for no answer within the limit of
+# _youtube_session and for an answer that stops halfway.
+_YOUTUBE_BLOCK_NAMES = {"RequestBlocked", "IpBlocked", "TooManyRequests",
+                        "Timeout", "ConnectionError", "ChunkedEncodingError"}
 
 
 def _is_youtube_block(e):
-    return any(c.__name__ in _YOUTUBE_BLOCK_NAMES for c in type(e).__mro__)
+    # The library raises YouTubeRequestFailed from the HTTP error it got.
+    status = getattr(getattr(e.__context__, "response", None), "status_code", 0)
+    return status >= 500 or any(c.__name__ in _YOUTUBE_BLOCK_NAMES for c in type(e).__mro__)
+
+
+def _youtube_session():
+    """For the transcript library, which sets no time limit on its requests:
+    one that never ends would hold the retry sweep until the next restart."""
+    import requests
+
+    class TimeLimitedSession(requests.Session):
+        def request(self, *args, **kwargs):
+            kwargs.setdefault("timeout", 20)
+            return super().request(*args, **kwargs)
+    return TimeLimitedSession()
+
+
+def _best_captions(tracks):
+    """The text of the captions to summarize (owner, 2026-12-17): English;
+    else another language translated to English by YouTube; else the original
+    language as it is. A track that cannot be read, or holds nothing but sound
+    labels such as "[Music]", gives way to the next. "" when none is left.
+    tracks: youtube_transcript_api Transcripts, manual ones before
+    auto-generated ones, as the library lists them."""
+    def language(track):
+        return track.language_code.split("-")[0].lower()
+
+    # "en" before "en-GB" and the like.
+    english = sorted((t for t in tracks if language(t) == "en"), key=lambda t: t.language_code != "en")
+    # An auto-generated track is in the language spoken in the video, so that
+    # language goes first; a manual track can be someone's translation.
+    spoken = {language(t) for t in tracks if t.is_generated}
+    others = sorted((t for t in tracks if language(t) != "en"), key=lambda t: language(t) not in spoken)
+    choices = ([(t, False) for t in english]
+               + [(t, True) for t in others if t.is_translatable][:3]
+               + [(t, False) for t in others[:3]])
+    refused = False   # YouTube refused a translation: do not ask for another
+    for track, translate in choices:
+        if translate and refused:
+            continue
+        try:
+            text = " ".join(s.text for s in (track.translate("en") if translate else track).fetch())
+        except Exception as e:
+            # YouTube refuses translations (429) while it still serves the
+            # same video's own captions (seen 2026-12-17), so only a refused
+            # original is a reason to wait.
+            if _is_youtube_block(e):
+                if not translate:
+                    raise
+                refused = True
+            print(f"[youtube] {'translation' if translate else 'captions'} skipped ({type(e).__name__})")
+            continue
+        if re.sub(r"\[[^\]]*\]|[♪\s]", "", text):
+            return text
+    return ""
 
 
 def fetch_youtube_content(url):
@@ -623,9 +680,8 @@ def fetch_youtube_content(url):
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
         try:  # v1.x API
-            fetched = YouTubeTranscriptApi().fetch(vid)
-            transcript = " ".join(s.text for s in fetched)
-        except (AttributeError, TypeError):  # legacy API
+            transcript = _best_captions(list(YouTubeTranscriptApi(http_client=_youtube_session()).list(vid)))
+        except (AttributeError, TypeError):  # legacy API, English only
             fetched = YouTubeTranscriptApi.get_transcript(vid)
             transcript = " ".join(s["text"] for s in fetched)
     except Exception as e:
@@ -635,7 +691,7 @@ def fetch_youtube_content(url):
             # footer (169 characters, measured on 6 videos), which the junk
             # gate records as a quality failure that is never retried, while
             # the same link saves fine once the block lifts.
-            raise RetryLater(f"YouTube refused the transcript request ({type(e).__name__})") from None
+            raise RetryLater(f"YouTube gave no transcript for now ({type(e).__name__})") from None
     if not transcript:
         return None  # fall back to the fetch failure guard rather than hallucinate
     text = f"YouTube video: {title}\nChannel: {author}\n\nTranscript:\n{transcript}"

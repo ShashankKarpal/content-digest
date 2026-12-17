@@ -254,7 +254,7 @@ browser-content cap remain in place.
 
 **extractors.py** (new): source-aware extraction registry, imported by server.py.
 - Reddit: old.reddit.com HTML primary (post + top comments, sort=top), arctic-shift archive API fallback. Exclusive routing: on failure the generic path is skipped (direct fetch 403s, jina IPs banned by Reddit).
-- YouTube: oEmbed title + youtube-transcript-api transcript. No transcript, no summary (failure guard, not hallucination).
+- YouTube: oEmbed title + youtube-transcript-api transcript. No transcript, no summary (failure guard, not hallucination). Since 2026-12-17: English captions, else another language translated to English by YouTube, else the original language as it is; a transcript YouTube refuses for now is a "fetch" failure the retry sweep tries again.
 - X/Twitter: api.fxtwitter.com mirror.
 - normalize_url(): strips utm_*, fbclid, share_id, si and friends before dedup and storage.
 

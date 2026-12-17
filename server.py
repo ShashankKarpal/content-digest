@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.request
 from datetime import datetime, timezone, timedelta
 import fcntl
@@ -202,6 +203,12 @@ def _write_html(text):
     _atomic_write_text(HTML_FILE, text)
 
 
+# Characters of the scripts that put no spaces between words (Thai to Lao,
+# Burmese, Khmer, Japanese, Chinese). One word: one of them, or a run of others.
+_SPACELESS = r"\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
+_WORD_RE = re.compile(rf"[{_SPACELESS}]|[^\s{_SPACELESS}]+")
+
+
 def _junk_content_reason(text):
     """Detect interstitial, authwall, and proxy-error bodies that arrive as
     HTTP 200. Real articles mentioning these phrases are long; junk pages are
@@ -209,9 +216,13 @@ def _junk_content_reason(text):
     if not text:
         return "Empty content"
     t = text.strip()
-    if len(t) < 200:
+    # Captions only: a page in a script without spaces can be a login wall, and
+    # the count by spaces stops a short one. 80 characters of such a script
+    # say about as much as 200 of English.
+    captions = t.startswith("YouTube video: ")
+    if len(t) < 200 and not (captions and len(re.findall(f"[{_SPACELESS}]", t)) >= 80):
         return f"Content too short ({len(t)} chars)"
-    words = t.split()
+    words = _WORD_RE.findall(t) if captions else t.split()
     if len(words) < 40:
         return f"Content too short ({len(words)} words)"
     if len(set(w.lower() for w in words)) < 20:
@@ -423,7 +434,7 @@ Content: {content[:2000]}
 FIRST, decide if this is real content. If the text is a login wall, a "checking your browser" or redirect notice, a CAPTCHA page, an error message, a cookie banner, or an empty placeholder rather than an actual article or post, return exactly:
 {{"unusable": true, "reason": "one short sentence why"}}
 
-Otherwise return exactly this JSON:
+Otherwise return exactly this JSON, with the title, summary, action points and tags written in English whatever the language of the content:
 {{
   "title": "short descriptive title max 10 words",
   "summary": "detailed summary of 150-200 words explaining what this is about, key points, and why it matters",
@@ -447,7 +458,9 @@ CATEGORY DECISION RULES (apply in this order, stop at first match):
 
 6. WORK: ONLY use if the content is directly applicable to a specific professional workflow: sales tactics, GTM playbooks, B2B strategy, hiring, management, business operations, productivity workflows you would action this week.
 
-Pick exactly one. When in doubt between two, pick the one LATER in this list (Tool > News > Entertainment > Learning > Ideas > Work)."""
+Pick exactly one. When in doubt between two, pick the one LATER in this list (Tool > News > Entertainment > Learning > Ideas > Work).
+
+Write every value in English, even when the content is in another language."""
 
 
 def _parse_response(text):
@@ -772,10 +785,15 @@ def check_summary(summary, source, now=None):
     the summary holds, and which of them the source text does not contain.
     A name is a capitalized word or an acronym that does not open a sentence;
     a number has at least two digits (single digits are too often spelled
-    out in the source). Matching ignores case, a possessive 's and a plural s."""
+    out in the source). Matching ignores case, a possessive 's and a plural s.
+    Names are not looked up (names is 0) when a third or more of the source is
+    in another script, such as Hindi captions: it spells them in that script."""
     summary = str(summary or "")[:2000]
     low = str(source or "")[:3000].lower()
-    digits = re.sub(r"(?<=\d),(?=\d)", "", low)
+
+    def plain(text):   # "२५०" is 250
+        return re.sub(r"\d", lambda m: str(int(m.group())), text)
+    digits = plain(re.sub(r"(?<=\d),(?=\d)", "", low))
 
     def present(token, hay):
         # A plural or a possessive without its apostrophe on either side
@@ -785,8 +803,11 @@ def check_summary(summary, source, now=None):
                 return True
         return False
 
+    # Letters and the vowel signs that go with them (L and M).
+    letters = [c for c in low if unicodedata.category(c)[0] in "LM"]
+    latin = 3 * sum(c < "\u0370" for c in letters) > 2 * len(letters) or not letters
     names, numbers, missing = [], [], []
-    for m in _NAME_TOKEN_RE.finditer(summary):
+    for m in _NAME_TOKEN_RE.finditer(summary) if latin else ():
         token = re.sub(r"['’]s$", "", m.group(0)).rstrip(".")
         opens_sentence = bool(_SENTENCE_START_RE.search(summary[:m.start()]))
         for i, word in enumerate(token.split("-")):   # "Electron-based" checks "Electron"
@@ -801,7 +822,7 @@ def check_summary(summary, source, now=None):
                 if not present(word.lower(), low):
                     missing.append(word)
     for m in _NUMBER_TOKEN_RE.finditer(summary):
-        num = m.group(0).replace(",", "").rstrip(".")
+        num = plain(m.group(0)).replace(",", "").rstrip(".")
         if sum(c.isdigit() for c in num) < 2 or num in numbers:
             continue
         numbers.append(num)

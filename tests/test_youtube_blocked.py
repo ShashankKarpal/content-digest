@@ -45,8 +45,12 @@ class NoTranscriptFound(Exception):
 
 def fake_api(exc):
     class Api:
-        def fetch(self, vid):
+        def __init__(self, http_client=None):
+            pass
+
+        def list(self, vid):
             raise exc("refused")
+        fetch = list
     return types.SimpleNamespace(YouTubeTranscriptApi=Api)
 
 
