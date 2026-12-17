@@ -589,6 +589,22 @@ def _youtube_id(url):
     return m.group(1) if m else None
 
 
+class RetryLater(Exception):
+    """The source refused this request for now (a block or a rate limit), so
+    the link is a fetch failure the retry sweep tries again, never a quality
+    failure (2026-12-17). fetch_url_content lets it through to process_url."""
+
+
+# youtube_transcript_api exception names for "YouTube refused this caller
+# for now". Matched by name along the class chain so a library upgrade that
+# moves or subclasses them (IpBlocked is a RequestBlocked in 1.x) still counts.
+_YOUTUBE_BLOCK_NAMES = {"RequestBlocked", "IpBlocked", "TooManyRequests"}
+
+
+def _is_youtube_block(e):
+    return any(c.__name__ in _YOUTUBE_BLOCK_NAMES for c in type(e).__mro__)
+
+
 def fetch_youtube_content(url):
     vid = _youtube_id(url)
     if not vid:
@@ -614,6 +630,12 @@ def fetch_youtube_content(url):
             transcript = " ".join(s["text"] for s in fetched)
     except Exception as e:
         print(f"[youtube] transcript unavailable ({type(e).__name__})")
+        if _is_youtube_block(e):
+            # Without a transcript the generic page fetch finds only YouTube's
+            # footer (169 characters, measured on 6 videos), which the junk
+            # gate records as a quality failure that is never retried, while
+            # the same link saves fine once the block lifts.
+            raise RetryLater(f"YouTube refused the transcript request ({type(e).__name__})") from None
     if not transcript:
         return None  # fall back to the fetch failure guard rather than hallucinate
     text = f"YouTube video: {title}\nChannel: {author}\n\nTranscript:\n{transcript}"

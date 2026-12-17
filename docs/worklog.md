@@ -480,3 +480,25 @@ brief; docs and version 0.6.
   fixed here; the second round found nothing. Security review: no findings.
 - Tests: 153 before, 168 after; extension suite 121. README: no visible
   change. docs/architecture.md: no change to the system's shape.
+
+## 2026-12-17 (YouTube: a blocked transcript is retried)
+
+- When YouTube refuses the transcript request for now (RequestBlocked,
+  IpBlocked or TooManyRequests), fetch_youtube_content raises RetryLater and
+  the link is recorded as a "fetch" failure, which the retry sweep tries again
+  (up to 3 times). Before, the generic page fetch ran next, found only
+  YouTube's page footer (169 characters) and the link became a "quality"
+  failure, which is never retried: Shorts shared from the phone were lost this
+  way while the same link saved fine minutes later. A video without captions
+  keeps the old path.
+- `/code-review medium`, one round, one finding, not taken: a block now skips
+  the page text, which might have held a long description. Measured on 6
+  public videos, long descriptions included: the page text is the same
+  169-character footer each time, under the 200-character gate, so it cannot
+  be saved. The comments that called it "the title" are corrected.
+- Security review: no findings.
+- tests/test_youtube_blocked.py, 4 tests: 3 red on the old code, the
+  no-captions one green on both. Tests: 168 before, 172 after, in a fresh
+  python3.14 environment from requirements-server.txt; extension suite 121.
+  README: no visible change. docs/architecture.md: no change to the system's
+  shape.

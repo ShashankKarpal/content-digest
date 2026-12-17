@@ -23,7 +23,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 from extractors import get_extractor, normalize_url, artifact_urls, container_page_reason
-from extractors import guarded_urlopen, is_short_link
+from extractors import guarded_urlopen, is_short_link, RetryLater
 from extractors import log_error, log_id   # a log line never holds a saved URL
 from extractors import blocked_url_reason as _blocked_url_reason   # the SSRF guard
 
@@ -372,6 +372,8 @@ def fetch_url_content(url):
     if extractor:
         try:
             text = extractor(url)
+        except RetryLater:
+            raise   # process_url records a retryable "fetch" failure
         except Exception as e:
             print(f'[fetch] extractor error: {log_error(e)}')
             text = None
