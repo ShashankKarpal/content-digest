@@ -449,3 +449,34 @@ brief; docs and version 0.6.
   name as sent, any method, any target with a slash, a route not listed).
 - Tests: 145 before, 153 after; extension suite 121. README: no visible
   change. docs/architecture.md: no change to the system's shape.
+
+## 2026-12-17 (no saved URL in the log)
+
+- The request log never named the URL being saved, but 13 other lines in
+  server.py and 7 in extractors.py printed the first 60 characters of it (or
+  of the page it led to). None do now. The title fallback in validate_analysis
+  (a save without a title gets the start of its URL) is data and is kept.
+- In their place a line shows `link 1a2b3c4d`: 8 hex digits of an HMAC of the
+  URL under a random key that is made at every start and held in memory only.
+  It joins the lines of one link within one run; when cleaning or resolving
+  changes the URL, one line says `[link] link A is saved as link B`. It cannot
+  be turned back into the URL, a guessed URL cannot be checked against it, and
+  the same link has another id after a restart.
+- Error lines on the fetch paths now give the error's type and number
+  (`HTTPError 302`, `URLError (ConnectionRefusedError 61)`, `URLError, refused
+  by the address guard`), without its text: urllib puts the URL or its host
+  there for a refused redirect, a bad URL or a wrong certificate. `[reject]`
+  lines give the kind of refusal, without the part after the colon (it named
+  the host). `[saved]` shows the id, not the title: the model can answer with
+  the host as a title. The cost: less detail in the log. failures.json is
+  written as before: the whole reason of a refusal, and "Could not fetch URL
+  content" when every fetch path failed.
+- Lines written before this change stay in the serving host's log files.
+- tests/test_no_url_in_logs.py, 15 tests: each path runs with a marked URL and
+  captured output, and one test reads the source for a new url[:n]. Red on the
+  old code, green after.
+- `/code-review medium` found the id that changed on the way, the guard's
+  refusals that looked like any other error, and the host as a title; all
+  fixed here; the second round found nothing. Security review: no findings.
+- Tests: 153 before, 168 after; extension suite 121. README: no visible
+  change. docs/architecture.md: no change to the system's shape.

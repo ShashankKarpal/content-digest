@@ -11,6 +11,7 @@ import socketserver
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 from datetime import datetime, timezone, timedelta
 import fcntl
@@ -23,6 +24,7 @@ BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 from extractors import get_extractor, normalize_url, artifact_urls, container_page_reason
 from extractors import guarded_urlopen, is_short_link
+from extractors import log_error, log_id   # a log line never holds a saved URL
 from extractors import blocked_url_reason as _blocked_url_reason   # the SSRF guard
 
 DATA_FILE = BASE_DIR / "knowledge.json"
@@ -371,7 +373,7 @@ def fetch_url_content(url):
         try:
             text = extractor(url)
         except Exception as e:
-            print(f'[fetch] extractor error: {type(e).__name__}: {e}')
+            print(f'[fetch] extractor error: {log_error(e)}')
             text = None
         if text:
             return text
@@ -393,7 +395,7 @@ def fetch_url_content(url):
             return text[:3000]
         print('[fetch] direct extract empty; trying reader proxy')
     except Exception as e:
-        print(f'[fetch error] direct: {e}; trying reader proxy')
+        print(f'[fetch error] direct: {log_error(e)}; trying reader proxy')
     # Fallback: reader proxy for sites that block direct fetch.
     # NOTE: the proxy returns error bodies ("request timed out") with HTTP 200,
     # so its output must pass the junk gate, not just a length check.
@@ -406,7 +408,7 @@ def fetch_url_content(url):
             return md[:3000]
         print('[fetch] reader proxy returned too little or junk')
     except Exception as e:
-        print(f'[fetch error] reader proxy: {e}')
+        print(f'[fetch error] reader proxy: {log_error(e)}')
     return None
 
 
@@ -482,7 +484,7 @@ def analyze_with_ai(url, content):
     except Exception as e:
         print(f"[ai] Ollama failed ({type(e).__name__}: {e})")
         raise
-    print(f"[ai] Processed via Ollama: {url[:60]}")
+    print(f"[ai] Processed via Ollama: {log_id(url)}")
     return _parse_response(text)
 
 
@@ -669,7 +671,7 @@ def _record_inbox(url, authed=False):
     inbox["items"].insert(0, {"url": url, "received_at": now, "authed": bool(authed)})
     inbox["items"] = inbox["items"][:500]
     _atomic_write_text(INBOX_FILE, json.dumps(inbox, indent=2))
-    print("[inbox] Captured: " + url[:60])
+    print("[inbox] Captured: " + log_id(url))
 
 
 def _record_failure(url, error_type, error_reason):
@@ -691,7 +693,7 @@ def _record_failure(url, error_type, error_reason):
             "error_reason": error_reason,
         })
     _save_failures(failures)
-    print("[failure] Recorded " + error_type + ": " + url[:60])
+    print("[failure] Recorded " + error_type + ": " + log_id(url))
 
 
 def _remove_failure(url):
@@ -841,11 +843,17 @@ def enrich_item(url, content, summary="", saved_at=None):
     try:
         fields["artifact_urls"] = artifact_urls(content or "", own_url=url)
     except Exception as e:
-        print(f"[enrich] links skipped: {type(e).__name__}: {e}")
+        print(f"[enrich] links skipped: {log_error(e)}")
     if fields and _update_item(url, fields, saved_at=saved_at):
         missing = len(fields.get("summary_checked", {}).get("missing", []))
         print(f"[enrich] {len(fields.get('artifact_urls', []))} artifact link(s), "
-              f"{missing} summary term(s) not in the source: {url[:60]}")
+              f"{missing} summary term(s) not in the source: {log_id(url)}")
+
+
+def _log_reject(reason, url):
+    """The kind of refusal only: the part after the colon can name the URL's
+    host or quote the model. failures.json keeps the whole reason."""
+    print(f"[reject] {reason.split(':')[0]}: {log_id(url)}")
 
 
 def process_url(url, content=None):
@@ -854,20 +862,22 @@ def process_url(url, content=None):
     global is_processing
     try:
         is_processing = True
-        url = normalize_url(url)
+        posted, url = url, normalize_url(url)
+        if log_id(posted) != log_id(url):
+            print(f"[link] {log_id(posted)} is saved as {log_id(url)}")
         blocked = _blocked_url_reason(url)
         if blocked:
             _record_failure(url, "quality", blocked)
-            print(f"[reject] {blocked}: {url[:60]}")
+            _log_reject(blocked, url)
             return {"status": "failed", "error_type": "quality", "reason": blocked}
         container = container_page_reason(url)
         if container:
             _record_failure(url, "quality", container)
-            print(f"[reject] feed page, not a post: {url[:60]}")
+            print(f"[reject] feed page, not a post: {log_id(url)}")
             return {"status": "failed", "error_type": "quality", "reason": container}
         data = _load_data()
         if url in [i["url"] for i in data["items"]]:
-            print(f"[skip] Already saved: {url[:60]}")
+            print(f"[skip] Already saved: {log_id(url)}")
             _remove_failure(url)
             return {"status": "already_saved", "url": url}
         if content:
@@ -886,24 +896,24 @@ def process_url(url, content=None):
                 # then. "fetch" lets the retry sweep try again later.
                 reason = "Short link could not be resolved to a safe address"
                 _record_failure(url, "fetch", reason)
-                print(f"[reject] {reason}: {url[:60]}")
+                _log_reject(reason, url)
                 return {"status": "failed", "error_type": "fetch", "reason": reason}
             try:
                 content = fetch_url_content(url)
                 if content is None:
                     _record_failure(url, "fetch", "Could not fetch URL content")
-                    print(f"[error] Could not fetch: {url[:60]}")
+                    print(f"[error] Could not fetch: {log_id(url)}")
                     return {"status": "failed", "error_type": "fetch", "reason": "Could not fetch URL content"}
             except Exception as e:
                 _record_failure(url, "fetch", f"{type(e).__name__}: {str(e)[:200]}")
-                print(f"[error] Fetch failed: {e}")
+                print(f"[error] Fetch failed: {log_error(e)}")
                 return {"status": "failed", "error_type": "fetch", "reason": f"{type(e).__name__}: {str(e)[:200]}"}
         # Junk gate: interstitials, authwalls, and proxy-error bodies must
         # become visible failures, never summarized items.
         junk = _junk_content_reason(content)
         if junk:
             _record_failure(url, "quality", junk)
-            print(f"[reject] {junk}: {url[:60]}")
+            _log_reject(junk, url)
             return {"status": "failed", "error_type": "quality", "reason": junk}
         try:
             raw_analysis = analyze_with_ai(url, content)
@@ -916,7 +926,7 @@ def process_url(url, content=None):
         junk = _junk_analysis_reason(raw_analysis if isinstance(raw_analysis, dict) else {})
         if junk:
             _record_failure(url, "quality", junk)
-            print(f"[reject] {junk}: {url[:60]}")
+            _log_reject(junk, url)
             return {"status": "failed", "error_type": "quality", "reason": junk}
         try:
             analysis = validate_analysis(raw_analysis, url)
@@ -947,13 +957,14 @@ def process_url(url, content=None):
                 # Another save of the same link finished first (a double tap,
                 # a Retry during the sweep). Its own post-save steps describe
                 # the stored item; this call's summary must not overwrite them.
-                print(f"[skip] Saved meanwhile by another request: {url[:60]}")
+                print(f"[skip] Saved meanwhile by another request: {log_id(url)}")
                 return {"status": "already_saved", "url": url}
             _write_html(build_html(_load_data()["items"]))
             threading.Thread(target=embed_item, args=(item,), daemon=True).start()
             threading.Thread(target=enrich_item, args=(url, content, item["summary"], item["saved_at"]),
                              daemon=True).start()
-            print(f"[saved] {item['title']} ({item['category']})")
+            # Not the title: it can be the start of the URL, or name its host.
+            print(f"[saved] {log_id(url)} ({item['category']})")
             return {"status": "saved", "title": item["title"], "category": item["category"]}
         except Exception as e:
             _record_failure(url, "storage", f"{type(e).__name__}: {str(e)[:200]}")
@@ -1090,7 +1101,8 @@ def retry_loop():
                 process_url(url)
                 time.sleep(20)
         except Exception as e:
-            print(f"[retry] Sweep error: {type(e).__name__}: {e}")
+            at = traceback.extract_tb(e.__traceback__)[-1]
+            print(f"[retry] Sweep error: {log_error(e)} in {at.name}, line {at.lineno}")
 
 
 def build_html(items, failures=None):

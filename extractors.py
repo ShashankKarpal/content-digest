@@ -14,10 +14,12 @@ Verified 2026-07-19:
 - YouTube oEmbed works without a key; transcripts via youtube-transcript-api.
 """
 
+import hmac
 import html as html_mod
 import http.client
 import ipaddress
 import json
+import os
 import re
 import socket
 import urllib.error
@@ -40,6 +42,32 @@ _SHORTENER_HOSTS = {
 }
 MAX_SHORT_LINK_HOPS = 5
 SHORT_LINK_TIMEOUT = 10
+
+
+# ---------------------------------------------------------------------------
+# Log lines never hold a saved URL, not even its start (2026-12).
+# ---------------------------------------------------------------------------
+
+_LOG_KEY = os.urandom(32)   # new at every start, held in memory only
+
+
+def log_id(url):
+    """"link 1a2b3c4d": joins the log lines of one link within one run of the
+    server. Keyed with _LOG_KEY, so neither the URL nor a guess at it can be
+    checked against a log, and the same link gets another id after a restart."""
+    return "link " + hmac.new(_LOG_KEY, str(url).encode("utf-8", "replace"), "sha256").hexdigest()[:8]
+
+
+def log_error(e):
+    """An error's type and number, without its text: a refused redirect, a bad
+    URL or a certificate mismatch names the URL or its host there. A refusal
+    by the guard below is named as one."""
+    if str(getattr(e, "reason", e)).startswith(("refused:", "redirect refused:", "redirected to a blocked address")):
+        return f"{type(e).__name__}, refused by the address guard"
+    number = next((n for n in (getattr(e, "code", None), getattr(e, "errno", None)) if isinstance(n, int)), None)
+    reason = getattr(e, "reason", None)
+    return (type(e).__name__ + (f" {number}" if number is not None else "")
+            + (f" ({log_error(reason)})" if isinstance(reason, Exception) else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -533,21 +561,22 @@ def _reddit_via_arctic(url):
 
 def fetch_reddit_content(url):
     """Primary: old.reddit HTML. Fallback: arctic-shift archive. None if both fail."""
+    link = log_id(url)   # the id the server logs, before a share link is resolved
     url = _resolve_reddit_url(url)
     try:
         text = _reddit_via_old(url)
         if text:
-            print(f"[reddit] old.reddit ok: {url[:60]}")
+            print(f"[reddit] old.reddit ok: {link}")
             return text
     except Exception as e:
-        print(f"[reddit] old.reddit failed ({type(e).__name__}: {e}), trying arctic-shift")
+        print(f"[reddit] old.reddit failed ({log_error(e)}), trying arctic-shift")
     try:
         text = _reddit_via_arctic(url)
         if text:
-            print(f"[reddit] arctic-shift ok: {url[:60]}")
+            print(f"[reddit] arctic-shift ok: {link}")
             return text
     except Exception as e:
-        print(f"[reddit] arctic-shift failed ({type(e).__name__}: {e})")
+        print(f"[reddit] arctic-shift failed ({log_error(e)})")
     return None
 
 
@@ -617,10 +646,10 @@ def fetch_x_content(url):
             parts += ["", f"Quoting @{qa.get('screen_name', '')}:", q["text"]]
         stats = f"\n({tw.get('likes', 0)} likes, {tw.get('retweets', 0)} reposts)"
         text = "\n".join(parts) + stats
-        print(f"[x] fxtwitter ok: {url[:60]}")
+        print(f"[x] fxtwitter ok: {log_id(url)}")
         return text[:MAX_CONTENT]
     except Exception as e:
-        print(f"[x] fxtwitter failed ({type(e).__name__}: {e})")
+        print(f"[x] fxtwitter failed ({log_error(e)})")
         return None
 
 
@@ -638,20 +667,21 @@ _AUTHWALL_MARKERS = (
 
 
 def fetch_linkedin_content(url):
+    link = log_id(url)   # the id the server logs, before any redirect
     if urllib.parse.urlsplit(url).netloc.lower().endswith("lnkd.in"):
         resolved = _resolve_short_link(url)
         if not resolved:
-            print(f"[linkedin] short link did not resolve: {url[:60]}")
+            print(f"[linkedin] short link did not resolve: {link}")
             return None
         url = resolved
     try:
         page, final = _get(url, timeout=20, headers={"User-Agent": BROWSER_UA})
     except Exception as e:
-        print(f"[linkedin] fetch failed ({type(e).__name__}: {e})")
+        print(f"[linkedin] fetch failed ({log_error(e)})")
         return None
     # Landed on the signup/authwall page instead of the post: fail cleanly.
     if any(k in (final or "") for k in ("/signup", "/authwall", "session_redirect")):
-        print(f"[linkedin] redirected to authwall: {final[:60]}")
+        print(f"[linkedin] redirected to authwall: {link}")
         return None
 
     title, body, author, comments = "", "", "", []
@@ -690,14 +720,14 @@ def fetch_linkedin_content(url):
     # No real content, or content IS the authwall: fail cleanly. The failure
     # guard notifies, and the Chrome extension (logged in) is the escape hatch.
     if len(body) < 80 or any(k in low for k in _AUTHWALL_MARKERS):
-        print(f"[linkedin] no public content (authwall?): {final[:60]}")
+        print(f"[linkedin] no public content (authwall?): {link}")
         return None
 
     parts = [f"LinkedIn post{' by ' + author if author else ''}: {html_mod.unescape(title)}", "", html_mod.unescape(body)]
     if comments:
         parts += ["", "Top comments:"] + [html_mod.unescape(c) for c in comments]
     text = "\n".join(parts)
-    print(f"[linkedin] extracted ok: {final[:60]}")
+    print(f"[linkedin] extracted ok: {link}")
     return text[:MAX_CONTENT]
 
 
