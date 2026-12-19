@@ -11,6 +11,7 @@ Run: python3 -m unittest tests.test_startup
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -67,7 +68,8 @@ class StartupTests(unittest.TestCase):
                 line = proc.stdout.readline()
                 if not line:
                     break
-                lines.append(line.rstrip())
+                # The running server dates every line (tests/test_dated_log.py).
+                lines.append(re.sub(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ", "", line.rstrip()))
                 if "starting on" in line:
                     break
         finally:

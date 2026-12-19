@@ -538,3 +538,27 @@ brief; docs and version 0.6.
   keep today's behavior green on both. Tests: 172 before, 199 after, in a fresh python3.14 environment from
   requirements-server.txt; extension suite 121. README: Features, Latest
   changes and Known limitations updated.
+
+## 2026-12-19 (dated request log lines)
+
+- Why: the request log had no dates, so a share that never arrived could be
+  dated only by matching log lines to inbox.json captures (round Q1-4). Owner
+  choice: option 1, dated server log lines.
+- Every line the running server writes to stdout, its request log, now
+  starts with the local date and time in the server's zone (+04), for
+  example `2026-12-19 19:12:03 [req] POST /add_sync 200 client=shortcut`.
+  One stamping stream (`_DatedLines` in server.py) wraps stdout when
+  server.py runs as the server, before the first print, so every module's
+  lines (extractors, migrations, the token warning at start) get the same
+  format. A line is written whole when its newline arrives, so lines from the
+  request, retry and heartbeat threads never mix. Text that never gets its
+  newline is still written, as its own line, on a flush, at the end of its
+  thread or when the process exits. An imported server (the tests) keeps a
+  plain stdout. No saved URL appears in any line, as before.
+- Not changed: stderr, which the job writes to its own error log file; the
+  daily brief's own log; the Mac menu bar client's log (its own code, lines
+  carry a time but no date).
+- tests/test_dated_log.py, 11 tests, all red on the old code (the real
+  server's line was `[req] POST /add 401 client=-`); the 3 for unfinished
+  lines also red on the first version of the fix. tests/test_startup.py
+  strips the stamp before it reads a line.

@@ -14,6 +14,7 @@ import time
 import traceback
 import unicodedata
 import urllib.request
+import weakref
 from datetime import datetime, timezone, timedelta
 import fcntl
 from pathlib import Path
@@ -64,6 +65,78 @@ MAX_AUTO_RETRIES = 3
 SERVER_VERSION = "0.6"
 # One timezone for every timestamp the server writes (the host runs in +04).
 TZ = timezone(timedelta(hours=4))
+
+
+class _DatedLines:
+    """Stdout of the running server: the local date and time (TZ) at the start
+    of every line, e.g. "2026-12-19 19:12:03 [req] POST /add_sync 200
+    client=shortcut", so a log line can be tied to its day without matching it
+    to inbox.json (round Q1-4: the request log had no dates). Every print of
+    every module (extractors, migrations) gets the same stamp. A line is
+    written whole, under one lock, when its newline arrives: print() makes two
+    writes, and requests, the retry sweep and the heartbeat print from their
+    own threads, so text is held per thread and lines never mix. Text without
+    a newline waits for one, and is never lost: a flush, the end of its
+    thread or the end of the process writes it as a line of its own (every
+    print in the server ends its line, so none of them is cut).
+    Stdout only: the job sends stderr (tracebacks) to its own error log file,
+    not to the request log, and that file stays as it was."""
+
+    STAMP = "%Y-%m-%d %H:%M:%S "
+
+    class _Owner:
+        """Lives as long as its thread's local data; its finalizer writes the
+        thread's unfinished line when the thread ends or the process exits."""
+
+    def __init__(self, stream, clock=None):
+        self._stream = stream
+        self._clock = clock or (lambda: datetime.now(TZ))
+        # Reentrant: a finalizer can run from garbage collection in a thread
+        # that is already writing.
+        self._lock = threading.RLock()
+        self._local = threading.local()
+
+    def _held(self):
+        held = getattr(self._local, "held", None)
+        if held is None:
+            held = self._local.held = []
+            self._local.owner = self._Owner()
+            weakref.finalize(self._local.owner, self._write_held, held)
+        return held
+
+    def _write_lines(self, lines):
+        stamp = self._clock().strftime(self.STAMP)
+        with self._lock:
+            self._stream.write("".join(stamp + line + "\n" for line in lines))
+
+    def _write_held(self, held):
+        if held:
+            text = "".join(held)
+            held.clear()
+            self._write_lines([text])
+
+    def write(self, text):
+        held = self._held()
+        *lines, rest = ("".join(held) + text).split("\n")
+        held[:] = [rest] if rest else []
+        if lines:
+            self._write_lines(lines)
+        return len(text)
+
+    def flush(self):
+        self._write_held(self._held())
+        with self._lock:
+            self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+if __name__ == "__main__":
+    # Only the running server dates its log; an imported server (the tests)
+    # keeps a plain stdout. Set before the first print, the token warning
+    # below included.
+    sys.stdout = _DatedLines(sys.stdout)
 STARTED_AT = datetime.now(TZ).isoformat()
 HEARTBEAT_FILE = BASE_DIR / "heartbeat.json"
 CLIENTS_FILE = BASE_DIR / "clients.json"
