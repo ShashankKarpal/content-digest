@@ -114,9 +114,12 @@ async function submit(payload, tabId, fromQueue = false) {
     const status = result.status || "failed";
     if (!fromQueue && (status === "saved" || status === "already_saved")) retryQueueAfterSuccess();
     if (status === "saved") {
-      await addHistory("saved", "Saved.", result.url || url);
+      // pending: YouTube blocked the captions, so the server completes the card later.
+      const pending = result.pending === true;
+      const message = pending ? "Saved. The summary will follow." : "Saved.";
+      await addHistory("saved", message, result.url || url);
       setBadge(tabId, "OK", "#22c55e");
-      return { outcome: "saved", message: "Saved.", url: result.url || url };
+      return { outcome: "saved", message, pending, url: result.url || url };
     }
     if (status === "already_saved") {
       await addHistory("already_saved", "Already saved. Nothing was added twice.", result.url || url);

@@ -562,3 +562,28 @@ brief; docs and version 0.6.
   server's line was `[req] POST /add 401 client=-`); the 3 for unfinished
   lines also red on the first version of the fix. tests/test_startup.py
   strips the stamp before it reads a line.
+
+## 2026-12-26 (a blocked YouTube link is saved now and completed later)
+
+- Why: on 2026-12-25 two Shorts shared from the phone were answered "failed"
+  while YouTube blocked the captions, and after three more blocked tries
+  nothing would try them again.
+- The link is now a card at once, with YouTube's title, the channel and
+  "Summary pending: YouTube blocked the captions.", and the server completes
+  it later in place. Fields, schedule and rules: docs/architecture.md,
+  "Pending YouTube cards".
+- The answer keeps `status: "saved"`, so the Shortcut needs no change.
+  Extension 0.6.4 says "Saved. The summary will follow." instead of "Done."
+- Retry on a YouTube link, on a card or in the Failed list, now waits its turn
+  (one lookup a minute), and a second tap while one is running is dropped.
+- No data migration. Existing cards are not touched.
+- A link deleted while a background try of it waits or runs, or while its
+  text is being summarized, stays deleted (found in review).
+- "No captions" ends the tries only when the card is more than 24 hours old
+  (owner decision), because a new upload has none at first. Until then the
+  card says "Summary pending: no captions yet."
+- Kept as it was: page text the extension sends for a YouTube link is used as
+  it is, so it also completes a pending card.
+- tests/test_youtube_pending.py, 49 tests, red before the change except those
+  that guard what must not change; 5 new brief tests; tests/test_youtube_blocked.py now covers the block with the title
+  lookup refused too.

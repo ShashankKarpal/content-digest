@@ -1,5 +1,18 @@
 # docs/decision-log.md
 
+## 2026-12-26 | Capture | A blocked YouTube link is saved at once and completed later
+Context: YouTube blocked the caption requests of the serving host for more
+than a day. Shares from the phone were answered "failed", and the server gave
+up after three more tries, about 18 hours.
+Decision: when the title is known, save a card with only what is certain and
+complete it in place on a slow schedule (1 hour, every 6 hours for 3 days,
+daily to day 14). The answer to the phone stays the word `saved`. A pending
+card is left out of /ask and shown as pending in the brief.
+Reason: refusing a summary without captions is right; losing the link is not.
+The slow schedule avoids feeding the block.
+
+---
+
 ## 2026-12-17 | Extraction | YouTube captions in any language
 
 Context: The YouTube handler asked for English captions only. A video with

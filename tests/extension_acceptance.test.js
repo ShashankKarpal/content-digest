@@ -228,6 +228,10 @@ async function run() {
   const unset = await popupText({ outcome: "queued", message: "CONFIG: Open Options and set the server URL and token.", url: "https://example.com/a" });
   assert.match(unset, /Settings/, "the popup sends missing settings to Settings");
   assert.doesNotMatch(unset, /unavailable/i, "missing settings are not reported as an unavailable server");
+  const waiting = await popupText({ outcome: "saved", message: "Saved. The summary will follow.", pending: true, url: "https://example.com/a" });
+  assert.match(waiting, /summary will follow/, "a save whose summary comes later is not called done");
+  const done = await popupText({ outcome: "saved", message: "Saved.", url: "https://example.com/a" });
+  assert.equal(done, "Done. The summary is now in Content Digest.", "a finished save reads as before");
   const offline = await popupText({ outcome: "queued", message: "Failed to fetch", url: "https://example.com/a" });
   assert.match(offline, /unavailable/i, "a network failure keeps the unavailable-server text");
   assert.doesNotMatch(offline, /token/i, "a network failure does not blame the token");
@@ -260,7 +264,7 @@ async function run() {
   assert.ok(manifest.permissions.includes("cookies"), "H3 the manifest asks for the cookies permission");
 
   assert.equal(manifest.manifest_version, 3, "manifest stays on MV3");
-  assert.equal(manifest.version, "0.6.3", "manifest version bumped so onInstalled update fires");
+  assert.equal(manifest.version, "0.6.4", "manifest version bumped so onInstalled update fires");
   assert.equal(manifest.action.default_popup, "popup.html", "the toolbar icon opens the popup");
   const bridgeScript = manifest.content_scripts.find((script) => script.js.includes("bridge.js"));
   assert.deepEqual(bridgeScript.matches, ["https://*.linkedin.com/*"], "the bridge is registered only on LinkedIn");
@@ -311,6 +315,17 @@ async function run() {
   result = await sandbox.captureContext({ selectionText: "" }, { id: 1, url: feed });
   assert.equal(result.outcome, "already_saved", "T4 and T9 report the second save as already saved");
   assert.deepEqual(Array.from(local.captureHistory, (item) => item.outcome).slice(0, 2), ["already_saved", "saved"]);
+
+  // A YouTube link whose captions are blocked: saved now, summary later.
+  reset();
+  fetchReply = async () => ({ ok: true, status: 200, json: async () => ({ status: "saved", pending: true, title: "A clip", message: "Saved. The summary will follow." }) });
+  result = await sandbox.submit({ url: "https://www.youtube.com/watch?v=abcdefghijk" }, 1);
+  assert.equal(result.outcome, "saved", "a pending save is a success");
+  assert.equal(result.pending, true, "the popup learns that the summary comes later");
+  assert.equal(result.message, "Saved. The summary will follow.");
+  assert.equal(local.captureHistory[0].message, "Saved. The summary will follow.", "the history says so too");
+  assert.equal(calls.some((call) => call[0] === "badge" && call[1] === "OK"), true, "the badge says OK");
+  fetchReply = async () => ({ ok: true, status: 200, json: async () => ({ status: "saved" }) });
 
   // Real capture 2 (08:50:42): right-click on a feed post body where neither the
   // DOM nor the bridge yields a post identity. Must refuse, never post /feed/.

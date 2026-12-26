@@ -52,9 +52,27 @@ def load_knowledge():
         return json.load(f)
 
 
+def summary_came_later(item, now):
+    """A YouTube card saved before this brief's 24 hours, as pending, whose
+    summary arrived within them (server.py stamps summarized_at)."""
+    cutoff = now - timedelta(hours=24)
+    saved, summarized = _parse_iso(item.get("saved_at")), _parse_iso(item.get("summarized_at"))
+    return bool(saved and summarized and saved < cutoff <= summarized)
+
+
+def count_text(items, now, none, one, many):
+    """"2 saves", and ", 1 summary ready" when an earlier card got its summary."""
+    ready = sum(summary_came_later(i, now) for i in items)
+    saves = len(items) - ready
+    text = none if not saves else f"{saves} {one if saves == 1 else many}"
+    return text + (f", {ready} {'summary' if ready == 1 else 'summaries'} ready" if ready else "")
+
+
 def filter_last_24h(items):
-    """Items saved in the last 24 hours, based on saved_at ISO timestamp."""
-    cutoff = datetime.now(DUBAI_OFFSET) - timedelta(hours=24)
+    """Items saved in the last 24 hours, based on saved_at ISO timestamp, and
+    earlier ones whose summary arrived in that time."""
+    now = datetime.now(DUBAI_OFFSET)
+    cutoff = now - timedelta(hours=24)
     recent = []
     for item in items:
         if item.get("state") == "archive":
@@ -66,7 +84,7 @@ def filter_last_24h(items):
             saved_at = datetime.fromisoformat(saved_at_str)
             if saved_at.tzinfo is None:
                 saved_at = saved_at.replace(tzinfo=DUBAI_OFFSET)
-            if saved_at >= cutoff:
+            if saved_at >= cutoff or summary_came_later(item, now):
                 recent.append(item)
         except ValueError:
             continue
@@ -147,14 +165,16 @@ def format_email_body(items, send_date, health_html=""):
     """HTML body: one card per new save (title linked to the item, category,
     two-line summary), newest first, under a count and the host-health line."""
     import html as html_mod
-    total = len(items)
+    count = count_text(items, send_date, "No new saves in the last 24 hours",
+                       "new save in the last 24 hours", "new saves in the last 24 hours")
     cards = ""
     for item in _newest_first(items):
         url = str(item.get("url", ""))
         href = html_mod.escape(url if url.startswith(("http://", "https://")) else "#")
         title = html_mod.escape(item.get("title") or url or "Untitled")
-        category = html_mod.escape(item.get("category", ""))
-        summary = html_mod.escape(two_lines(item.get("summary", "")))
+        category = html_mod.escape(item.get("category", "")
+                                   + (", summary now ready" if summary_came_later(item, send_date) else ""))
+        summary = html_mod.escape(two_lines((item.get("pending") or {}).get("note") or item.get("summary", "")))
         cards += f'''
 <div style="background:#1E293B;border-left:3px solid #B17E51;border-radius:8px;padding:16px 18px;margin:12px 0;font-family:Arial,sans-serif;">
   <a href="{href}" style="font-size:16px;font-weight:bold;color:#F8FAFC;text-decoration:none;">{title}</a>
@@ -171,7 +191,7 @@ def format_email_body(items, send_date, health_html=""):
     <div style="font-size:14px;color:#9CA3AF;font-family:Arial,sans-serif;margin-top:4px;">{send_date.strftime("%A, %B %d, %Y")}</div>
   </div>
   <div style="background:#1E293B;border-radius:12px;padding:16px;text-align:center;margin-bottom:12px;">
-    <div style="font-size:15px;color:#F8FAFC;font-family:Arial,sans-serif;">{total} new {"save" if total == 1 else "saves"} in the last 24 hours</div>
+    <div style="font-size:15px;color:#F8FAFC;font-family:Arial,sans-serif;">{count}</div>
     {health_html}
   </div>
   {cards}
@@ -258,7 +278,7 @@ def main():
 
         day = send_date.strftime("%A %B %d")
         if recent:
-            subject = f"Content Digest, {day}: {len(recent)} {'save' if len(recent) == 1 else 'saves'}"
+            subject = f"Content Digest, {day}: {count_text(recent, send_date, 'no new saves', 'save', 'saves')}"
             body = format_email_body(recent, send_date, health_html)
         else:
             subject = f"Content Digest, {day}: no new saves"

@@ -1,6 +1,10 @@
 """A YouTube transcript refused by YouTube (RequestBlocked, IpBlocked) is a
 retryable fetch failure, not a quality failure (2026-12-17).
 
+Since 2026-12-26 such a link becomes a pending card when its title is known
+(tests/test_youtube_pending.py); the failure below is what is left when the
+title lookup is refused too.
+
 Before: the transcript call failed, the generic page fetch found only
 YouTube's footer (169 chars), and the link was recorded as "quality", which
 the retry sweep never tries again. The same Short saved fine minutes later
@@ -72,6 +76,11 @@ class ExtractorTests(unittest.TestCase):
         with self.assertRaises(extractors.RetryLater):
             self.run_with(IpBlocked)
 
+    def test_the_block_carries_the_title_and_the_channel(self):
+        with self.assertRaises(extractors.RetryLater) as caught:
+            self.run_with(RequestBlocked)
+        self.assertEqual((caught.exception.title, caught.exception.channel), ("A short", "Someone"))
+
     def test_no_captions_keeps_the_old_path(self):
         self.assertIsNone(self.run_with(NoTranscriptFound))
 
@@ -98,10 +107,10 @@ class ProcessUrlTests(unittest.TestCase):
     def failures(self):
         return json.loads(server.FAILURES_FILE.read_text())["items"]
 
-    def test_a_blocked_transcript_is_a_fetch_failure_the_sweep_retries(self):
+    def test_a_blocked_transcript_without_a_title_is_a_fetch_failure_the_sweep_retries(self):
         generic = mock.Mock(side_effect=AssertionError("generic page fetch must not run on a block"))
         with mock.patch.dict(sys.modules, {"youtube_transcript_api": fake_api(RequestBlocked)}), \
-                mock.patch.object(extractors, "_get", fake_get), \
+                mock.patch.object(extractors, "_get", mock.Mock(side_effect=OSError("refused"))), \
                 mock.patch.object(server, "guarded_urlopen", generic):
             result = server.process_url(URL)
         self.assertFalse(generic.called, "the generic page fetch ran after a transcript block")

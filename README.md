@@ -46,6 +46,7 @@
 - **Source-aware extractor registry.** Per-source handlers rather than one parser for everything.
 - **Reddit without API approval.** Threads and top comments from old.reddit.com, with the arctic-shift archive as automatic fallback.
 - **YouTube transcripts.** Pulled via `youtube-transcript-api`: English captions first, else another language translated to English by YouTube, else the original language as it is. The summary is written in English either way.
+- **Blocked captions do not lose the link.** When YouTube refuses the captions for now, the link is saved at once as a card with YouTube's own title and the channel, marked "Summary pending", and nothing is guessed. The server tries again after an hour, then every 6 hours for 3 days, then daily up to day 14, one video at a time and never within a minute of another lookup, and completes the same card in place. When YouTube says there are no captions, a card in its first 24 hours keeps trying ("no captions yet", since a new upload gets them later); after that, or after the last try, the card stays and says no captions could be read, with a Retry button.
 - **X posts.** Fetched through fxtwitter.
 - **LinkedIn posts.** A dedicated handler reads the public post, resolving lnkd.in links first, and fails cleanly on the sign-in wall instead of saving it.
 - **Everything else via trafilatura.** Replaced the original regex extraction and made summaries materially cleaner.
@@ -65,7 +66,7 @@
 
 ### Daily brief
 
-- **Slim morning email.** Sent at the time of the LaunchAgent that runs `daily_brief.py`: every save from the last 24 hours, newest first, each with its title (linked to the saved page), its category and a two-line summary, plus the host-health line below when it applies. On a day with no saves it says so.
+- **Slim morning email.** Sent at the time of the LaunchAgent that runs `daily_brief.py`: every save from the last 24 hours, newest first, each with its title (linked to the saved page), its category and a two-line summary, plus the host-health line below when it applies. On a day with no saves it says so. A YouTube card still waiting for its captions is shown as pending, and once more on the day its summary arrives.
 - **Host-health warning.** The brief adds one warning line when saves or authenticated client contact stop for 48 hours.
 
 ### Health
@@ -132,7 +133,7 @@ Still: do not port-forward this, and prefer a tailnet (Tailscale) for remote acc
 2. URL: `http://YOUR_SERVER:7778/add_sync` (your tailnet or LAN address).
 3. Get Contents of URL: Method POST; Headers `Authorization: Bearer YOUR_AUTH_TOKEN` and `X-Client: shortcut`; Request Body JSON with one key `url` set to Shortcut Input. `/add_sync` waits for the result (a slow page can take a minute or two), so the next step can say what really happened.
 4. Get Dictionary Value `status` from Contents of URL.
-5. Show Notification with that value: `saved`, `already_saved`, `failed`, or `invalid`.
+5. Show Notification with that value: `saved`, `already_saved`, `failed`, or `invalid`. A YouTube link whose captions are blocked also says `saved`; its answer carries `pending: true` and a `message` ("Saved. The summary will follow.") that a Shortcut can show instead.
 
 If the server cannot be reached at all (phone off the tailnet, host down), Shortcuts stops with its own error, which is the loud failure you want. The `X-Client` header is optional; it lets the server count the phone as a live client for the host-health line.
 
@@ -211,8 +212,9 @@ No new features scheduled; small fixes only. Parked, with no target version: a s
 
 ## Latest changes
 
-There are no tagged releases. The server reports v0.6 and the Chrome extension is 0.6.3. Full history: [docs/worklog.md](docs/worklog.md) and [docs/decision-log.md](docs/decision-log.md).
+There are no tagged releases. The server reports v0.6 and the Chrome extension is 0.6.4. Full history: [docs/worklog.md](docs/worklog.md) and [docs/decision-log.md](docs/decision-log.md).
 
+- 2026-12-26: a YouTube link whose captions YouTube blocks is saved at once and completed later, instead of failing. Chrome extension 0.6.4.
 - 2026-12-17: YouTube videos with captions in any language can be saved, not only English ones, and a link that YouTube blocks for a while is retried.
 - 2026-11-25: a capture without a valid token, or a cookie request from another site, is refused before anything is written to the inbox. The serving host's packages are pinned in requirements-server.txt, and deploys accept only signed commits.
 - 2026-10-30: the token never appears in a URL. /health without the token says only ok and the version. Bad Content-Length values are refused, and page fetches dial only checked addresses. Chrome extension 0.6.3.
@@ -229,6 +231,7 @@ To ship: commit on main (commits are signed) and push to GitHub from the develop
 - The local model must be reachable for summarization; while it is down, saves wait in the failures list and are retried.
 - The Shortcut, the extension and the menu bar client reach the server at a fixed address. A LAN address changes when the server's network changes; a tailnet address does not, so prefer the tailnet.
 - YouTube videos without captions in any language hit the fetch failure guard rather than guessing from the title.
+- YouTube can block the server's address for hours or days. A link saved in that time has no summary until a later try gets through; if the title lookup is refused too, the link goes to the failures list, as before.
 - Bulk harvesting of LinkedIn saved posts is not planned (dropped in the 2026-08-17 review); the Chrome extension captures one post at a time by right-click or pasted permalink.
 - No TLS; see Network exposure above.
 - Dates on cards and the brief's 24-hour window use a fixed UTC+4 (Dubai) offset; there is no time zone setting.

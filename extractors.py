@@ -592,7 +592,22 @@ def _youtube_id(url):
 class RetryLater(Exception):
     """The source refused this request for now (a block or a rate limit), so
     the link is a fetch failure the retry sweep tries again, never a quality
-    failure (2026-12-17). fetch_url_content lets it through to process_url."""
+    failure (2026-12-17). fetch_url_content lets it through to process_url.
+    It carries what is certain about the link, when known: process_url then
+    saves it as a pending card at once (2026-12-26)."""
+
+    def __init__(self, message="", title="", channel=""):
+        super().__init__(message)
+        self.title, self.channel = title, channel
+
+
+class NoCaptions(Exception):
+    """YouTube answered, and there are no captions. may_come: they can still
+    appear, because a new upload has none until YouTube has made them."""
+
+    def __init__(self, message="", may_come=False):
+        super().__init__(message)
+        self.may_come = may_come
 
 
 # youtube_transcript_api exception names for "YouTube refused this caller
@@ -602,6 +617,10 @@ class RetryLater(Exception):
 # _youtube_session and for an answer that stops halfway.
 _YOUTUBE_BLOCK_NAMES = {"RequestBlocked", "IpBlocked", "TooManyRequests",
                         "Timeout", "ConnectionError", "ChunkedEncodingError"}
+
+# No captions. The first two are also the answer for a new upload.
+_MAY_COME_NAMES = {"TranscriptsDisabled", "NoTranscriptFound"}
+_NO_CAPTIONS_NAMES = _MAY_COME_NAMES | {"VideoUnavailable", "InvalidVideoId", "AgeRestricted"}
 
 
 def _is_youtube_block(e):
@@ -663,6 +682,16 @@ def _best_captions(tracks):
 
 
 def fetch_youtube_content(url):
+    """The extractor: the captions as text, None when there is nothing to read."""
+    try:
+        return read_youtube(url)
+    except NoCaptions:
+        return None
+
+
+def read_youtube(url):
+    """fetch_youtube_content, but "there are none" is NoCaptions, so a pending
+    card can tell it from captions that could not be read this time (None)."""
     vid = _youtube_id(url)
     if not vid:
         return None
@@ -673,7 +702,7 @@ def fetch_youtube_content(url):
             + urllib.parse.quote(f"https://www.youtube.com/watch?v={vid}")
             + "&format=json", timeout=15)
         j = json.loads(body)
-        title, author = j.get("title", ""), j.get("author_name", "")
+        title, author = str(j.get("title") or "").strip(), str(j.get("author_name") or "").strip()
     except Exception:
         pass
     transcript = ""
@@ -691,7 +720,9 @@ def fetch_youtube_content(url):
             # footer (169 characters, measured on 6 videos), which the junk
             # gate records as a quality failure that is never retried, while
             # the same link saves fine once the block lifts.
-            raise RetryLater(f"YouTube gave no transcript for now ({type(e).__name__})") from None
+            raise RetryLater(f"YouTube gave no transcript for now ({type(e).__name__})", title, author) from None
+        if type(e).__name__ in _NO_CAPTIONS_NAMES:
+            raise NoCaptions(type(e).__name__, type(e).__name__ in _MAY_COME_NAMES) from None
     if not transcript:
         return None  # fall back to the fetch failure guard rather than hallucinate
     text = f"YouTube video: {title}\nChannel: {author}\n\nTranscript:\n{transcript}"

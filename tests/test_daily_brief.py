@@ -89,7 +89,7 @@ class SlimBodyTests(unittest.TestCase):
         self.assertLess(body.index("newer"), body.index("older"))
 
 
-class MainTests(unittest.TestCase):
+class MainCase(unittest.TestCase):
     """main() end to end with SMTP replaced: one recent save, many old ones."""
 
     def setUp(self):
@@ -128,6 +128,8 @@ class MainTests(unittest.TestCase):
                 mock.patch.object(sys, "argv", ["daily_brief.py", *args]):
             return db.main()
 
+
+class MainTests(MainCase):
     def test_brief_is_only_the_new_save(self):
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(len(self.sent), 1)
@@ -152,6 +154,60 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.run_main("--dry-run"), 0)
         self.assertEqual(self.sent, [])
         self.assertIn("New one", db.LAST_RENDER_FILE.read_text())
+
+
+class PendingCardTests(MainCase):
+    """A YouTube card waiting for its captions (2026-12-26): in the brief as
+    pending after it is saved, and once more when its summary arrives."""
+
+    NOTE = "Summary pending: YouTube blocked the captions."
+
+    def card(self, saved_hours_ago, **fields):
+        now = datetime.now(TZ)
+        item = {"url": "https://www.youtube.com/watch?v=abcdefghijk", "title": "A clip", "category": "Video",
+                "channel": "Someone", "summary": "", "state": "",
+                "saved_at": (now - timedelta(hours=saved_hours_ago)).isoformat(), **fields}
+        data = {"items": [item] + db.load_knowledge()["items"]}
+        db.KNOWLEDGE_FILE.write_text(json.dumps(data))
+
+    def brief(self):
+        self.assertEqual(self.run_main(), 0)
+        return self.sent[-1]
+
+    def test_a_pending_card_is_shown_as_pending(self):
+        self.card(3, pending={"note": self.NOTE, "next_try_at": None})
+        subject, body = self.brief()
+        self.assertTrue(subject.endswith(": 2 saves"), subject)
+        self.assertIn("A clip", body)
+        self.assertIn(self.NOTE, body)
+
+    def test_an_old_card_still_pending_is_not_repeated(self):
+        self.card(40, pending={"note": self.NOTE, "next_try_at": None})
+        self.assertNotIn("A clip", self.brief()[1])
+
+    def test_a_summary_that_arrives_later_is_shown_once_more_and_is_no_new_save(self):
+        ago = (datetime.now(TZ) - timedelta(hours=4)).isoformat()
+        self.card(40, summary="How to do it.", category="Learning", summarized_at=ago)
+        subject, body = self.brief()
+        self.assertTrue(subject.endswith(": 1 save, 1 summary ready"), subject)
+        self.assertIn("How to do it.", body)
+        self.assertIn("Learning, summary now ready", body)
+        self.assertIn("1 new save in the last 24 hours, 1 summary ready", body)
+
+    def test_a_summary_alone_is_worth_a_brief(self):
+        db.KNOWLEDGE_FILE.write_text(json.dumps({"items": []}))
+        ago = (datetime.now(TZ) - timedelta(hours=4)).isoformat()
+        self.card(40, summary="How to do it.", summarized_at=ago)
+        subject, body = self.brief()
+        self.assertTrue(subject.endswith(": no new saves, 1 summary ready"), subject)
+        self.assertIn("How to do it.", body)
+
+    def test_a_card_saved_and_completed_the_same_day_is_a_plain_save(self):
+        ago = (datetime.now(TZ) - timedelta(hours=1)).isoformat()
+        self.card(3, summary="How to do it.", summarized_at=ago)
+        subject, body = self.brief()
+        self.assertTrue(subject.endswith(": 2 saves"), subject)
+        self.assertNotIn("summary now ready", body)
 
 
 class HostHealthTests(unittest.TestCase):

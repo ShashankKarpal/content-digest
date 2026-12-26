@@ -25,7 +25,8 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 from extractors import get_extractor, normalize_url, artifact_urls, container_page_reason
-from extractors import guarded_urlopen, is_short_link, RetryLater
+from extractors import guarded_urlopen, is_short_link, RetryLater, NoCaptions
+from extractors import fetch_youtube_content, read_youtube
 from extractors import log_error, log_id   # a log line never holds a saved URL
 from extractors import blocked_url_reason as _blocked_url_reason   # the SSRF guard
 
@@ -48,6 +49,22 @@ VALID_CATEGORIES = {"Work", "Learning", "Entertainment", "News", "Ideas", "Tool"
 RETRY_INTERVAL_HOURS = 6
 RETRY_FIRST_SWEEP_SECONDS = 600
 MAX_AUTO_RETRIES = 3
+
+# A YouTube link whose captions are blocked is saved as a pending card and
+# tried again this many hours after the save (2026-12-26): once after an hour,
+# every 6 hours for 3 days, then daily up to day 14. Slow on purpose, so the
+# tries do not feed the block: one card per tick, and never within a minute
+# of another YouTube lookup.
+PENDING_TRY_HOURS = (1, *range(6, 73, 6), *range(96, 337, 24))
+NO_CAPTIONS_WAIT_HOURS = 24   # a new upload has no captions until YouTube has made them
+PENDING_TICK_SECONDS = 60
+YOUTUBE_SPACING_SECONDS = 60
+PENDING_CATEGORY = "Video"   # not a guess, and never the model's to choose
+NOTE_BLOCKED = "Summary pending: YouTube blocked the captions."
+NOTE_NO_CAPTIONS_YET = "Summary pending: no captions yet."
+NOTE_NOT_SUMMARIZED = "Summary pending: the captions could not be summarized yet."
+NOTE_NO_CAPTIONS = "No captions could be read."
+NOTE_NO_SUMMARY = "No summary could be made from the captions."
 
 # Decision 14 (2026-09-30): one-at-a-time triage and resurfacing are retired
 # (the brief's backlog items and signed links, the deck, the card-level
@@ -454,6 +471,8 @@ def fetch_url_content(url):
     # so falling through would only waste two timeouts.
     extractor, exclusive = get_extractor(url)
     if extractor:
+        if extractor is fetch_youtube_content:
+            _note_youtube_lookup()
         try:
             text = extractor(url)
         except RetryLater:
@@ -660,7 +679,7 @@ def backfill_embeddings():
     """Embed any saved items that do not have vectors yet. Runs at startup."""
     embs = _load_embeddings()
     items = _load_data()["items"]
-    missing = [i for i in items if i["url"] not in embs]
+    missing = [i for i in items if i["url"] not in embs and not i.get("pending")]
     if not missing:
         return
     print(f"[embed] Backfilling {len(missing)} item(s)")
@@ -681,7 +700,7 @@ def backfill_embeddings():
 def answer_question(question):
     """Retrieve the most relevant saved items and answer from them."""
     qvec = embed_text(question)
-    items = _load_data()["items"]
+    items = [i for i in _load_data()["items"] if not i.get("pending")]   # nothing to answer from yet
     scored = []
     if qvec:
         embs = _load_embeddings()
@@ -823,6 +842,12 @@ def _dismiss(url):
     _atomic_write_text(DISMISSED_FILE, json.dumps(d, indent=2))
 
 
+def _deleted_since(url, since):
+    """Whether the owner deleted the link after since, the time a background
+    try picked it. None (a new share) is never held back by an old delete."""
+    return bool(since) and _load_dismissed().get(url, "") >= since
+
+
 def _self_heal_failures():
     data = _load_data()
     saved_urls = {i["url"] for i in data["items"]}
@@ -952,10 +977,84 @@ def _log_reject(reason, url):
     print(f"[reject] {reason.split(':')[0]}: {log_id(url)}")
 
 
-def process_url(url, content=None):
+def _summarize(url, content):
+    """(analysis, None), or (None, (error type, reason)) when the text or the
+    model's answer does not pass. Records nothing: the caller decides."""
+    # Junk gate: interstitials, authwalls, and proxy-error bodies must
+    # become visible failures, never summarized items.
+    junk = _junk_content_reason(content)
+    if junk:
+        _log_reject(junk, url)
+        return None, ("quality", junk)
+    try:
+        raw_analysis = analyze_with_ai(url, content)
+    except Exception as e:
+        print(f"[error] AI failed: {e}")
+        return None, ("ai", f"{type(e).__name__}: {str(e)[:200]}")
+    # Model-output gate: the model may flag unusable content, and junk
+    # titles/summaries that slipped through are caught here.
+    junk = _junk_analysis_reason(raw_analysis if isinstance(raw_analysis, dict) else {})
+    if junk:
+        _log_reject(junk, url)
+        return None, ("quality", junk)
+    try:
+        return validate_analysis(raw_analysis, url), None
+    except Exception as e:
+        print(f"[error] AI validation failed: {e}")
+        return None, ("ai", f"{type(e).__name__}: {str(e)[:200]}")
+
+
+def _insert_item(item, since=None):
+    """Put a new card on top; False when its link is already there, or was
+    deleted while a background try (since) was running."""
+    with data_lock:
+        if _deleted_since(item["url"], since):
+            return False
+        fresh = _load_data()
+        if item["url"] in [i["url"] for i in fresh["items"]]:
+            return False
+        fresh["items"].insert(0, item)
+        _save_data(fresh)
+    return True
+
+
+def _after_summary(item, content):
+    """What follows once a card has its summary, new or completed."""
+    _write_html(build_html(_load_data()["items"]))
+    threading.Thread(target=embed_item, args=(item,), daemon=True).start()
+    threading.Thread(target=enrich_item, args=(item["url"], content, item["summary"], item["saved_at"]),
+                     daemon=True).start()
+    # Not the title: it can be the start of the URL, or name its host.
+    print(f"[saved] {log_id(item['url'])} ({item['category']})")
+
+
+def _already_saved(url):
+    """The answer for a link that has a card, with a word on a summary that is
+    still to come."""
+    item = _pending_item(url)
+    waiting = bool(item and item["pending"].get("next_try_at"))
+    return {"status": "already_saved", "url": url, **({"pending": True} if waiting else {})}
+
+
+def process_url(url, content=None, since=None):
     """Process one URL end to end. If content is provided (browser-side capture
-    from the Chrome extension), the fetch step is skipped entirely."""
+    from the Chrome extension), the fetch step is skipped entirely. since is
+    for background tries: when the link was picked (_deleted_since)."""
     global is_processing
+    deleted = {"status": "failed", "error_type": "deleted", "reason": "The card was deleted meanwhile."}
+
+    def failed(error_type, reason):
+        if _deleted_since(url, since):
+            return deleted
+        if not _pending_item(url):   # one that appeared meanwhile has its own schedule
+            _record_failure(url, error_type, reason)
+        return {"status": "failed", "error_type": error_type, "reason": reason}
+
+    def text_not_used(error_type):
+        # A pending card keeps its own schedule; the failures list is for links
+        # without a card. The sender still learns that the text was not used.
+        return {"status": "failed", "error_type": error_type,
+                "reason": "The page text could not be summarized. The card stays as it was."}
     try:
         is_processing = True
         posted, url = url, normalize_url(url)
@@ -963,23 +1062,25 @@ def process_url(url, content=None):
             print(f"[link] {log_id(posted)} is saved as {log_id(url)}")
         blocked = _blocked_url_reason(url)
         if blocked:
-            _record_failure(url, "quality", blocked)
             _log_reject(blocked, url)
-            return {"status": "failed", "error_type": "quality", "reason": blocked}
+            return failed("quality", blocked)
         container = container_page_reason(url)
         if container:
-            _record_failure(url, "quality", container)
             print(f"[reject] feed page, not a post: {log_id(url)}")
-            return {"status": "failed", "error_type": "quality", "reason": container}
-        data = _load_data()
-        if url in [i["url"] for i in data["items"]]:
+            return failed("quality", container)
+        card = next((i for i in _load_data()["items"] if i["url"] == url), None)
+        pending = card if card and card.get("pending") else None
+        if card and not (pending and content):
             print(f"[skip] Already saved: {log_id(url)}")
             _remove_failure(url)
-            return {"status": "already_saved", "url": url}
+            return _already_saved(url)
         if content:
             content = str(content).strip()[:3000]
             print(f"[fetch] Using browser-captured content ({len(content)} chars)")
             junk = _junk_content_reason(content)
+            if junk and pending:
+                print(f"[fetch] Browser content rejected ({junk}); the card stays pending")
+                return text_not_used("quality")
             if junk:
                 print(f"[fetch] Browser content rejected ({junk}); refetching server-side")
                 content = None
@@ -991,83 +1092,236 @@ def process_url(url, content=None):
                 # browser sent is still used above, since nothing is fetched
                 # then. "fetch" lets the retry sweep try again later.
                 reason = "Short link could not be resolved to a safe address"
-                _record_failure(url, "fetch", reason)
                 _log_reject(reason, url)
-                return {"status": "failed", "error_type": "fetch", "reason": reason}
+                return failed("fetch", reason)
             try:
                 content = fetch_url_content(url)
                 if content is None:
-                    _record_failure(url, "fetch", "Could not fetch URL content")
                     print(f"[error] Could not fetch: {log_id(url)}")
-                    return {"status": "failed", "error_type": "fetch", "reason": "Could not fetch URL content"}
+                    return failed("fetch", "Could not fetch URL content")
             except Exception as e:
-                _record_failure(url, "fetch", f"{type(e).__name__}: {str(e)[:200]}")
+                if isinstance(e, RetryLater) and e.title:
+                    return deleted if _deleted_since(url, since) else _save_pending(url, e.title, e.channel, since)
                 print(f"[error] Fetch failed: {log_error(e)}")
-                return {"status": "failed", "error_type": "fetch", "reason": f"{type(e).__name__}: {str(e)[:200]}"}
-        # Junk gate: interstitials, authwalls, and proxy-error bodies must
-        # become visible failures, never summarized items.
-        junk = _junk_content_reason(content)
-        if junk:
-            _record_failure(url, "quality", junk)
-            _log_reject(junk, url)
-            return {"status": "failed", "error_type": "quality", "reason": junk}
+                return failed("fetch", f"{type(e).__name__}: {str(e)[:200]}")
+        analysis, failure = _summarize(url, content)
+        if failure:
+            return text_not_used(failure[0]) if pending else failed(*failure)
         try:
-            raw_analysis = analyze_with_ai(url, content)
-        except Exception as e:
-            _record_failure(url, "ai", f"{type(e).__name__}: {str(e)[:200]}")
-            print(f"[error] AI failed: {e}")
-            return {"status": "failed", "error_type": "ai", "reason": f"{type(e).__name__}: {str(e)[:200]}"}
-        # Model-output gate: the model may flag unusable content, and junk
-        # titles/summaries that slipped through are caught here.
-        junk = _junk_analysis_reason(raw_analysis if isinstance(raw_analysis, dict) else {})
-        if junk:
-            _record_failure(url, "quality", junk)
-            _log_reject(junk, url)
-            return {"status": "failed", "error_type": "quality", "reason": junk}
-        try:
-            analysis = validate_analysis(raw_analysis, url)
-        except Exception as e:
-            _record_failure(url, "ai", f"{type(e).__name__}: {str(e)[:200]}")
-            print(f"[error] AI validation failed: {e}")
-            return {"status": "failed", "error_type": "ai", "reason": f"{type(e).__name__}: {str(e)[:200]}"}
-        try:
-            item = {
-                "url": url,
-                "title": analysis["title"],
-                "summary": analysis["summary"],
-                "action_points": analysis["action_points"],
-                "category": analysis["category"],
-                "tags": analysis["tags"],
-                "relevance": analysis["relevance"],
-                "state": "",
-                "saved_at": datetime.now(TZ).isoformat(),
-            }
-            with data_lock:
-                fresh = _load_data()
-                inserted = url not in [i["url"] for i in fresh["items"]]
-                if inserted:
-                    fresh["items"].insert(0, item)
-                    _save_data(fresh)
-            _remove_failure(url)
-            if not inserted:
-                # Another save of the same link finished first (a double tap,
-                # a Retry during the sweep). Its own post-save steps describe
-                # the stored item; this call's summary must not overwrite them.
-                print(f"[skip] Saved meanwhile by another request: {log_id(url)}")
-                return {"status": "already_saved", "url": url}
-            _write_html(build_html(_load_data()["items"]))
-            threading.Thread(target=embed_item, args=(item,), daemon=True).start()
-            threading.Thread(target=enrich_item, args=(url, content, item["summary"], item["saved_at"]),
-                             daemon=True).start()
-            # Not the title: it can be the start of the URL, or name its host.
-            print(f"[saved] {log_id(url)} ({item['category']})")
+            if pending:
+                item = _complete_pending(url, pending["saved_at"], analysis, content)
+                if not item and url in [i["url"] for i in _load_data()["items"]]:
+                    return _already_saved(url)   # completed or saved again meanwhile
+                if not item:   # a delete is persistent: do not save it as new
+                    return deleted
+            else:
+                item = {"url": url, **analysis, "state": "", "saved_at": datetime.now(TZ).isoformat()}
+                inserted = _insert_item(item, since)
+                _remove_failure(url)
+                if not inserted and _deleted_since(url, since):
+                    return deleted
+                # A share whose captions were blocked got there first: its
+                # card is waiting for exactly this summary.
+                waiting = None if inserted else _pending_item(url)
+                completed = waiting and _complete_pending(url, waiting["saved_at"], analysis, content)
+                if completed:
+                    return {"status": "saved", "title": completed["title"], "category": completed["category"]}
+                if not inserted:
+                    # Another save of the same link finished first (a double tap,
+                    # a Retry during the sweep). Its own post-save steps describe
+                    # the stored item; this call's summary must not overwrite them.
+                    print(f"[skip] Saved meanwhile by another request: {log_id(url)}")
+                    return _already_saved(url)
+                _after_summary(item, content)
             return {"status": "saved", "title": item["title"], "category": item["category"]}
         except Exception as e:
-            _record_failure(url, "storage", f"{type(e).__name__}: {str(e)[:200]}")
             print(f"[error] Storage failed: {e}")
-            return {"status": "failed", "error_type": "storage", "reason": f"{type(e).__name__}: {str(e)[:200]}"}
+            return failed("storage", f"{type(e).__name__}: {str(e)[:200]}")
     finally:
         is_processing = False
+
+
+# ---------------------------------------------------------------------------
+# Pending cards (2026-12-26): a YouTube link whose captions YouTube blocks is
+# saved at once and completed later, in place. The whole state is the card's
+# "pending" field in knowledge.json ({note, tries, last_try_at, next_try_at}),
+# so a restart loses nothing and a deleted card takes its schedule with it.
+# next_try_at None: the tries are over; the card stays, with its Retry button.
+# ---------------------------------------------------------------------------
+
+def _pending_item(url):
+    return next((i for i in _load_data()["items"] if i["url"] == url and i.get("pending")), None)
+
+
+def _next_try(saved_at, now):
+    """The first time of the schedule after now, or None when it is over.
+    Counted from the save, so times missed while the server was off are not
+    made up for."""
+    times = (saved_at + timedelta(hours=h) for h in PENDING_TRY_HOURS)
+    return next((t for t in times if t > now), None)
+
+
+def _save_pending(url, title, channel, since=None):
+    """Save what is certain: YouTube's own title and channel, and the link."""
+    now = datetime.now(TZ)
+    item = {"url": url, "title": title[:120], "channel": channel[:120], "summary": "", "action_points": [],
+            "category": PENDING_CATEGORY, "tags": [], "state": "", "saved_at": now.isoformat(),
+            "pending": {"note": NOTE_BLOCKED, "tries": 1, "last_try_at": now.isoformat(),
+                        "next_try_at": _next_try(now, now).isoformat()}}
+    try:
+        inserted = _insert_item(item, since)
+    except Exception as e:
+        reason = f"{type(e).__name__}: {str(e)[:200]}"
+        _record_failure(url, "storage", reason)
+        print(f"[error] Storage failed: {e}")
+        return {"status": "failed", "error_type": "storage", "reason": reason}
+    try:
+        _remove_failure(url)
+        _write_html(build_html(_load_data()["items"]))
+    except Exception as e:   # the card is stored, and that is what the answer says
+        print(f"[pending] page not refreshed: {log_error(e)}")
+    if not inserted:
+        return _already_saved(url)
+    print(f"[pending] saved, the captions are blocked: {log_id(url)}")
+    return {"status": "saved", "pending": True, "title": item["title"], "category": item["category"],
+            "message": "Saved. The summary will follow."}
+
+
+def _change_pending(url, saved_at, change):
+    """Run change(card) on the pending card of that same save and store it.
+    None when it is gone: deleted, saved again or completed meanwhile."""
+    with data_lock:
+        data = _load_data()
+        for item in data["items"]:
+            if item["url"] == url and item.get("saved_at") == saved_at and item.get("pending"):
+                change(item)
+                _save_data(data)
+                return item
+    print(f"[pending] the card is gone, nothing written: {log_id(url)}")
+    return None
+
+
+def _complete_pending(url, saved_at, analysis, content):
+    """Turn the pending card into a normal one: same card, same date saved."""
+    def complete(item):
+        youtube_title = item["title"]
+        item.update(analysis)
+        if analysis["title"] == url[:60]:   # the model gave no title
+            item["title"] = youtube_title
+        del item["pending"]
+        item["summarized_at"] = datetime.now(TZ).isoformat()
+    item = _change_pending(url, saved_at, complete)
+    if item:
+        _after_summary(item, content)
+    return item
+
+
+def _try_pending(url):
+    """One try to complete a pending card."""
+    card = _pending_item(url)
+    if not card:
+        return
+    saved_at, before, now = card["saved_at"], card["pending"], datetime.now(TZ)
+    # A tap on Retry after the last try is one try, not a new schedule.
+    upcoming = _next_try(datetime.fromisoformat(saved_at), now) if before.get("next_try_at") else None
+
+    def pend(at, note, **more):
+        _change_pending(url, saved_at, lambda item: item["pending"].update(
+            next_try_at=at.isoformat() if at else None, note=note, **more))
+        print(f"[pending] {'next try ' + at.strftime('%Y-%m-%d %H:%M') if at else 'no more tries'}: {log_id(url)}")
+    # Stored before the lookup, as if it brings nothing: a restart in the
+    # middle must not repeat the try at once.
+    still = before["note"] if upcoming or not before.get("next_try_at") else NOTE_NO_CAPTIONS
+    pend(upcoming, still, tries=before.get("tries", 1) + 1, last_try_at=now.isoformat())
+    _note_youtube_lookup()
+    try:
+        content = read_youtube(url)
+    except NoCaptions as e:
+        age = now - datetime.fromisoformat(saved_at)
+        if e.may_come and upcoming and age <= timedelta(hours=NO_CAPTIONS_WAIT_HOURS):
+            return pend(upcoming, NOTE_NO_CAPTIONS_YET)
+        return pend(None, NOTE_NO_CAPTIONS)
+    except Exception as e:
+        print(f"[pending] not completed: {log_error(e)}")
+        if isinstance(e, RetryLater) and upcoming and still != NOTE_BLOCKED:
+            pend(upcoming, NOTE_BLOCKED)
+        return
+    if not content:
+        return
+    analysis, failure = _summarize(url, content)
+    if not failure:
+        _complete_pending(url, saved_at, analysis, content)
+    elif failure[0] == "ai" and upcoming:
+        # The captions are readable and only the model failed: do not wait a day.
+        pend(min(upcoming, now + timedelta(hours=RETRY_INTERVAL_HOURS)), NOTE_NOT_SUMMARIZED)
+    else:
+        pend(None, NOTE_NO_SUMMARY)
+
+
+_last_youtube_lookup = float("-inf")
+_youtube_background = threading.Lock()   # held for a whole background try
+_retrying = set()                        # links with a background try running or waiting
+_retrying_lock = threading.Lock()
+
+
+def _note_youtube_lookup():
+    global _last_youtube_lookup
+    _last_youtube_lookup = time.monotonic()
+
+
+def _wait_youtube_turn():
+    """Until a minute has passed since the last lookup, a new share's included."""
+    while (wait := _last_youtube_lookup + YOUTUBE_SPACING_SECONDS - time.monotonic()) > 0:
+        time.sleep(wait)
+
+
+def retry_link(url, since=None):
+    """Try a link again: the sweeps and the Retry buttons. YouTube links go one
+    at a time, a minute apart, and a second tap on the same one is dropped. A
+    new share does not come through here, so it never waits. A link the owner
+    deleted after since (when it was picked; default now) is left alone."""
+    since = since or datetime.now(TZ).isoformat()
+    if _deleted_since(url, since):
+        return
+    if get_extractor(url)[0] is not fetch_youtube_content:
+        process_url(url, since=since)
+        return
+    with _retrying_lock:
+        if url in _retrying:
+            return
+        _retrying.add(url)
+    try:
+        with _youtube_background:
+            _wait_youtube_turn()
+            if _deleted_since(url, since):
+                return   # during the wait
+            if _pending_item(url):
+                _remove_failure(url)   # a link has a card or a failure, not both
+                _try_pending(url)
+            else:
+                process_url(url, since=since)
+    finally:
+        with _retrying_lock:
+            _retrying.discard(url)
+
+
+def pending_sweep():
+    """Try the one pending card that has waited longest past its time."""
+    now = datetime.now(TZ).isoformat()
+    due = [(i["pending"]["next_try_at"], i["url"]) for i in _load_data()["items"]
+           if i.get("pending") and (i["pending"].get("next_try_at") or "~") <= now]
+    if due:
+        retry_link(min(due)[1], since=now)
+
+
+def pending_loop():
+    while True:
+        time.sleep(PENDING_TICK_SECONDS)
+        try:
+            pending_sweep()
+        except Exception as e:
+            at = traceback.extract_tb(e.__traceback__)[-1]
+            print(f"[pending] Sweep error: {log_error(e)} in {at.name}, line {at.lineno}")
 
 
 clients_lock = threading.Lock()
@@ -1186,6 +1440,7 @@ def retry_loop():
         time.sleep(delay)
         delay = RETRY_INTERVAL_HOURS * 3600
         try:
+            picked = datetime.now(TZ).isoformat()
             retryable = [
                 f["url"] for f in _load_failures()["items"]
                 if f.get("error_type") in ("fetch", "ai") and f.get("retry_count", 0) < MAX_AUTO_RETRIES
@@ -1194,7 +1449,7 @@ def retry_loop():
             queue = retryable + [u for u in orphans if u not in retryable]
             print(f"[retry] Sweep: {len(retryable)} failure(s), {len(orphans)} inbox orphan(s)", flush=True)
             for url in queue:
-                process_url(url)
+                retry_link(url, since=picked)
                 time.sleep(20)
         except Exception as e:
             at = traceback.extract_tb(e.__traceback__)[-1]
@@ -1237,6 +1492,9 @@ def build_html(items, failures=None):
   .meta {{ font-size: 12px; color: #666; margin-bottom: 8px; }}
   .cat-tag {{ background: #2a2a2a; color: #ff9f1c; padding: 2px 8px; border-radius: 10px; font-size: 11px; margin-right: 8px; }}
   .summary {{ font-size: 13px; color: #bbb; line-height: 1.6; margin-bottom: 10px; }}
+  .pending-note {{ font-size: 13px; color: #ff9f1c; line-height: 1.6; margin-bottom: 10px; }}
+  .item button.retry-btn {{ background: #1e1e1e; border: 1px solid #ff9f1c; color: #ff9f1c; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 12px; font-family: 'Montserrat', sans-serif; }}
+  .item button.retry-btn:hover {{ background: #ff9f1c; color: #000; }}
   .check-note {{ font-size: 11px; color: #b8860b; margin: -4px 0 10px 0; }}
   .tags {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
   .tag {{ background: #222; color: #888; padding: 2px 8px; border-radius: 8px; font-size: 11px; }}
@@ -1334,6 +1592,13 @@ function formatDate(s) {{
   if (!s) return "";
   return s.substring(8,10) + "/" + s.substring(5,7) + "/" + s.substring(0,4) + " " + s.substring(11,13) + ":" + s.substring(14,16);
 }}
+function pendingNote(p) {{
+  // A YouTube card still waiting for its captions, or one that never got them.
+  var t = p.next_try_at;
+  var next = t ? " Next try: " + t.substring(8,10) + "/" + t.substring(5,7) + " " + t.substring(11,16) + "." : "";
+  return `<p class="pending-note">${{escapeHtml(p.note + next)}}</p>
+      <button class="retry-btn" onclick="retryLink(this)">Retry</button>`;
+}}
 function render() {{
   var q = currentSearch.toLowerCase().trim();
   if (currentFilter === "Failed") {{
@@ -1368,7 +1633,7 @@ function render() {{
         <div class="url"><a href="${{safeHref(f.url)}}" target="_blank" rel="noopener" style="color:#ff9f1c;">${{escapeHtml(f.url)}}</a></div>
         <div class="reason">${{escapeHtml(f.error_reason || "No reason recorded")}}</div>
         <div class="actions">
-          <button class="retry-btn" onclick="retryFailure(this)">Retry</button>
+          <button class="retry-btn" onclick="retryLink(this)">Retry</button>
           <button class="delete-btn" onclick="deleteFailure(this)">Delete</button>
         </div>
       </div>`;
@@ -1380,6 +1645,7 @@ function render() {{
     if (!q) return true;
     if (searchMode === "title") return (i.title || "").toLowerCase().includes(q);
     return (i.title || "").toLowerCase().includes(q) ||
+           (i.channel || "").toLowerCase().includes(q) ||
            (i.summary || "").toLowerCase().includes(q) ||
            (i.category || "").toLowerCase().includes(q) ||
            (i.action_points || []).join(" ").toLowerCase().includes(q) ||
@@ -1404,8 +1670,8 @@ function render() {{
     return `<div class="item" data-url="${{escapeHtml(item.url)}}">
       <button class="dismiss" onclick="dismissItem(this)" title="Remove">&times;</button>
       <h3><a href="${{safeHref(item.url)}}" target="_blank" rel="noopener">${{escapeHtml(item.title)}}</a></h3>
-      <div class="meta"><span class="cat-tag">${{escapeHtml(item.category)}}</span>${{date}}</div>
-      <p class="summary">${{escapeHtml(item.summary)}}</p>
+      <div class="meta"><span class="cat-tag">${{escapeHtml(item.category)}}</span>${{(item.pending && item.channel) ? escapeHtml(item.channel) + " | " : ""}}${{date}}</div>
+      ${{item.pending ? pendingNote(item.pending) : `<p class="summary">${{escapeHtml(item.summary)}}</p>`}}
       ${{(item.summary_checked && (item.summary_checked.missing || []).length) ? `<div class="check-note">Not found in the source text: ${{escapeHtml(item.summary_checked.missing.join(", "))}}</div>` : ""}}
       ${{(item.action_points && item.action_points.length) ? `<div class="action-points"><strong style="color:#ff9f1c;font-size:13px;">Action Pointers</strong><ul style="margin-top:6px;padding-left:18px;color:#ccc;font-size:13px;line-height:1.8">${{item.action_points.map(a => `<li>${{escapeHtml(a)}}</li>`).join("")}}</ul></div>` : ""}}
       <div class="tags">${{tags}}</div>
@@ -1452,8 +1718,8 @@ function dismissItem(btn) {{
     body: JSON.stringify({{url: url}})
   }}).catch(e => console.warn("Delete sync failed:", e));
 }}
-function retryFailure(btn) {{
-  var card = btn.closest(".failure-card");
+function retryLink(btn) {{
+  var card = btn.closest("[data-url]");
   var url = card.dataset.url;
   btn.textContent = "Retrying...";
   btn.disabled = true;
@@ -1844,11 +2110,11 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/delete":
             url = body.get("url", "").strip()
             if url:
+                _dismiss(url)   # first: a background try that starts now must see it
                 with data_lock:
                     data = _load_data()
                     data["items"] = [i for i in data["items"] if i["url"] != url]
                     _save_data(data)
-                _dismiss(url)
                 _write_html(build_html(data["items"]))
             self.wfile.write(json.dumps({"ok": True}).encode())
             return
@@ -1856,8 +2122,8 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/failures/delete":
             url = body.get("url", "").strip()
             if url:
-                _remove_failure(url)
                 _dismiss(url)
+                _remove_failure(url)
                 _write_html(build_html(_load_data()["items"]))
             self.wfile.write(json.dumps({"ok": True}).encode())
             return
@@ -1866,7 +2132,7 @@ class Handler(BaseHTTPRequestHandler):
             url = body.get("url", "").strip()
             self.wfile.write(json.dumps({"ok": True}).encode())
             if url.startswith(("http://", "https://")):
-                threading.Thread(target=process_url, args=(url,), daemon=True).start()
+                threading.Thread(target=retry_link, args=(url,), daemon=True).start()
             return
 
         if route == "/ask":
@@ -1930,6 +2196,7 @@ if __name__ == "__main__":
         print(f"[migrate] skipped: {type(e).__name__}: {e}", flush=True)
     _self_heal_failures()
     threading.Thread(target=retry_loop, daemon=True).start()
+    threading.Thread(target=pending_loop, daemon=True).start()
     threading.Thread(target=backfill_embeddings, daemon=True).start()
     threading.Thread(target=heartbeat_loop, daemon=True).start()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 7778

@@ -21,7 +21,8 @@ async function send(message) {
   show("Sent. Content Digest is working on it...");
   try {
     const response = await chrome.runtime.sendMessage(message);
-    if (response.outcome === "saved") show("Done. The summary is now in Content Digest.");
+    if (response.outcome === "saved" && response.pending) show(response.message);
+    else if (response.outcome === "saved") show("Done. The summary is now in Content Digest.");
     else if (response.outcome === "already_saved") show("This URL is already in Content Digest.");
     else if (response.outcome === "queued" && String(response.message || "").startsWith("AUTH:")) {
       show("The token was rejected by the server. Check the token in Settings. Your URL is safely queued.");

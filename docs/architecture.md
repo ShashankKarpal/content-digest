@@ -250,6 +250,36 @@ server default. The guarded `migratedFromSync` migration, unconditional sync
 purge, 15-minute alarm, 100-item queue cap, bearer header, and 20,000-character
 browser-content cap remain in place.
 
+### Pending YouTube cards (2026-12-26)
+
+- `extractors.read_youtube` raises `RetryLater(title, channel)` when YouTube
+  refuses the captions for now, `NoCaptions` when it answers that there are
+  none, and returns None when the captions could not be read this time.
+  `fetch_youtube_content`, the extractor, turns `NoCaptions` into None, so a
+  new link without captions fails as before.
+- `process_url` turns a `RetryLater` with a title into a card (category
+  `Video`, no summary, tags or relevance) and answers `{status: "saved",
+  pending: true, title, category, message}`. Sharing the link again answers
+  `already_saved` with `pending: true` and looks nothing up. Page text sent by
+  the extension completes the card.
+- The whole state is the card's `pending` field in `knowledge.json`: `{note,
+  tries, last_try_at, next_try_at}`. `next_try_at` null means the tries are
+  over. The next time is stored before each lookup, so a restart neither loses
+  a card nor repeats a try. A delete takes the schedule with the card.
+- `pending_loop` looks every 60 s for the card that has waited longest past
+  its time (`PENDING_TRY_HOURS`, counted from the save). `retry_link` runs
+  every background try and every Retry button: YouTube links one at a time, 60
+  s after any other lookup. A new share never waits.
+- Completing a card replaces title, summary, action points, category, tags and
+  relevance, removes `pending`, stamps `summarized_at`, and keeps `saved_at`,
+  `channel` and its place. It is written only if the same save still exists.
+- `NoCaptions.may_come` is set for `TranscriptsDisabled` and
+  `NoTranscriptFound`, which are also the answers for a new upload: they end
+  the tries only when the card is more than 24 hours old. `VideoUnavailable`,
+  `InvalidVideoId` and `AgeRestricted` end them at once.
+- `/ask` and the embeddings skip a card while it is pending. The brief shows
+  its note, and lists it once more when `summarized_at` falls in its 24 hours.
+
 ### v0.4 additions (2026-07-19)
 
 **extractors.py** (new): source-aware extraction registry, imported by server.py.
@@ -264,7 +294,7 @@ browser-content cap remain in place.
 - validate_analysis(): category whitelist, relevance clamped 1-5, shape checks before save.
 - Item states: "state" field ("", act, revisit, archive), POST /state, filtered in UI, archived excluded from daily brief.
 - POST /ask: Ollama embeddings (nomic-embed-text at localhost:11434, embeddings.json cache, backfill at startup) with keyword fallback; answers via qwen/Groq with cited sources.
-- retry_loop(): every 6h retries fetch failures (max 3) and re-queues orphaned inbox URLs.
+- retry_loop(): every 6h retries fetch failures (max 3) and re-queues orphaned inbox URLs. Since 2026-12-26 a YouTube link whose captions are blocked is a pending card instead (above); it is a failure only when its title lookup is refused too.
 - Groq fallback: model llama-3.1-8b-instant, custom User-Agent (default Python UA is 403'd by Groq edge). REMOVED 2026-10: local models only; with Ollama down a save is an "ai" failure that the retry sweep picks up.
 
 **extension/** (new): Manifest V3 Chrome extension. Sends {url, title, content} of the rendered page to /add with the Bearer token. The unblockable capture path for Reddit, LinkedIn, and future walled sites. Replaces the retired reddit-tab-harvester fork.
