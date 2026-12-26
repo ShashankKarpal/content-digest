@@ -210,6 +210,67 @@ class PendingCardTests(MainCase):
         self.assertNotIn("summary now ready", body)
 
 
+class SendRetryTests(MainCase):
+    """One more try after 5 minutes, only when the mail server failed before
+    the email was handed over (2026-12-26). After that point a second try
+    could deliver the brief twice."""
+
+    def run_smtp(self, *servers):
+        """main() against these SMTP connections, one per try; a connection is
+        an error raised on connect, or a mock."""
+        self.slept = []
+        with mock.patch.object(db.smtplib, "SMTP_SSL", side_effect=list(servers)) as self.smtp, \
+                mock.patch.object(db.time, "sleep", self.slept.append), \
+                mock.patch.object(sys, "argv", ["daily_brief.py"]):
+            return db.main()
+
+    @staticmethod
+    def connection(**errors):
+        server = mock.MagicMock()
+        server.__enter__.return_value = server
+        server.__exit__.return_value = False
+        for method, error in errors.items():
+            getattr(server, method).side_effect = error
+        return server
+
+    def test_a_connection_that_fails_is_tried_once_more_after_five_minutes(self):
+        gone = db.smtplib.SMTPServerDisconnected("Connection unexpectedly closed: The read operation timed out")
+        good = self.connection()
+        self.assertEqual(self.run_smtp(gone, good), 0)
+        self.assertEqual(self.slept, [300])
+        good.send_message.assert_called_once()
+        self.assertTrue(db.BRIEF_SENT_FILE.exists())
+        self.assertNotIn("ERROR", db.LOG_FILE.read_text())
+
+    def test_a_sign_in_that_fails_is_tried_once_more(self):
+        first = self.connection(login=db.smtplib.SMTPServerDisconnected("timed out"))
+        self.assertEqual(self.run_smtp(first, self.connection()), 0)
+        first.send_message.assert_not_called()
+
+    def test_two_failures_are_an_error_as_before(self):
+        gone = [db.smtplib.SMTPServerDisconnected("timed out"), TimeoutError("timed out")]
+        self.assertEqual(self.run_smtp(*gone), 1)
+        self.assertEqual((self.slept, self.smtp.call_count), ([300], 2))
+        self.assertIn("ERROR: TimeoutError: timed out", db.LOG_FILE.read_text())
+        self.assertFalse(db.BRIEF_SENT_FILE.exists())
+
+    def test_a_failure_once_the_email_is_handed_over_is_never_tried_again(self):
+        first = self.connection(send_message=db.smtplib.SMTPServerDisconnected("timed out"))
+        self.assertEqual(self.run_smtp(first, self.connection()), 1)
+        self.assertEqual((self.slept, self.smtp.call_count), ([], 1))
+        self.assertIn("ERROR: SMTPServerDisconnected: timed out", db.LOG_FILE.read_text())
+
+    def test_a_goodbye_that_fails_after_the_email_is_never_tried_again(self):
+        first = self.connection(__exit__=db.smtplib.SMTPResponseException(451, b"no"))
+        self.assertEqual(self.run_smtp(first, self.connection()), 1)
+        self.assertEqual(self.smtp.call_count, 1)
+
+    def test_a_missing_setting_is_not_tried_again(self):
+        db.CONFIG_FILE.write_text(json.dumps({"smtp_user": "u@example.org"}))
+        self.assertEqual(self.run_smtp(self.connection()), 1)
+        self.assertEqual((self.slept, self.smtp.call_count), ([], 0))
+
+
 class HostHealthTests(unittest.TestCase):
     def test_healthy_when_save_and_contact_are_recent(self):
         items = [_item("https://a", saved_days_ago=1)]

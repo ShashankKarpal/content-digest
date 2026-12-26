@@ -14,6 +14,7 @@ import json
 import smtplib
 import ssl
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -27,6 +28,7 @@ LAST_RENDER_FILE = APP_DIR / "brief_last.html"
 CLIENTS_FILE = APP_DIR / "clients.json"              # written by server.py: last authenticated contact per client
 BRIEF_SENT_FILE = APP_DIR / "brief_sent.json"        # stamped after each successful send; server.py puts it in /health
 HOST_HEALTH_STALE_HOURS = 48                         # brief warns when saves or client contact stop for this long
+SEND_RETRY_SECONDS = 300                             # one more try, only if the email was not handed over yet
 SUMMARY_CHARS = 200                                  # about two lines of a mail client
 
 DUBAI_OFFSET = timezone(timedelta(hours=4))
@@ -235,9 +237,30 @@ def send_email(config, subject, body):
 
     # smtplib's default context checks no certificate; this one does. The
     # timeout turns a stalled connection into a logged error, not a hung job.
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=30) as server:
-        server.login(config["smtp_user"], password)
-        server.send_message(msg)
+    handed_over = False
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=30) as server:
+            server.login(config["smtp_user"], password)
+            handed_over = True
+            server.send_message(msg)
+    except Exception as e:
+        e.safe_to_resend = not handed_over
+        raise
+
+
+def send_with_one_retry(config, subject, body):
+    """Try once more after 5 minutes when the mail server failed before the
+    email was handed to it. Once it was, a second try could deliver the brief
+    twice, so that failure stands."""
+    try:
+        send_email(config, subject, body)
+    except Exception as e:
+        if not getattr(e, "safe_to_resend", False):
+            raise
+        log(f"Not sent, {type(e).__name__} before the email was handed over; one more try in "
+            f"{SEND_RETRY_SECONDS // 60} minutes.")
+        time.sleep(SEND_RETRY_SECONDS)
+        send_email(config, subject, body)
 
 
 def stamp_brief_sent(at, items):
@@ -293,7 +316,7 @@ def main():
             log(f"Dry run: rendered {len(recent)} saves. Wrote {LAST_RENDER_FILE.name}; nothing sent.")
             return 0
 
-        send_email(config, subject, body)
+        send_with_one_retry(config, subject, body)
         log(f"Sent brief with {len(recent)} items, to {config['recipient']}.")
         stamp_brief_sent(datetime.now(DUBAI_OFFSET), len(recent))
         return 0

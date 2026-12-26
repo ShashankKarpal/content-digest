@@ -67,6 +67,7 @@
 ### Daily brief
 
 - **Slim morning email.** Sent at the time of the LaunchAgent that runs `daily_brief.py`: every save from the last 24 hours, newest first, each with its title (linked to the saved page), its category and a two-line summary, plus the host-health line below when it applies. On a day with no saves it says so. A YouTube card still waiting for its captions is shown as pending, and once more on the day its summary arrives.
+- **One more try when the mail server fails.** If the connection or the sign-in fails, the brief tries once more after 5 minutes. A failure after the email was handed over is never retried, so no brief arrives twice.
 - **Host-health warning.** The brief adds one warning line when saves or authenticated client contact stop for 48 hours.
 
 ### Health
@@ -214,7 +215,7 @@ No new features scheduled; small fixes only. Parked, with no target version: a s
 
 There are no tagged releases. The server reports v0.6 and the Chrome extension is 0.6.4. Full history: [docs/worklog.md](docs/worklog.md) and [docs/decision-log.md](docs/decision-log.md).
 
-- 2026-12-26: a YouTube link whose captions YouTube blocks is saved at once and completed later, instead of failing. Chrome extension 0.6.4.
+- 2026-12-26: a YouTube link whose captions YouTube blocks is saved at once and completed later, instead of failing. The morning brief tries once more when the mail server fails before the email is handed over. Chrome extension 0.6.4.
 - 2026-12-17: YouTube videos with captions in any language can be saved, not only English ones, and a link that YouTube blocks for a while is retried.
 - 2026-11-25: a capture without a valid token, or a cookie request from another site, is refused before anything is written to the inbox. The serving host's packages are pinned in requirements-server.txt, and deploys accept only signed commits.
 - 2026-10-30: the token never appears in a URL. /health without the token says only ok and the version. Bad Content-Length values are refused, and page fetches dial only checked addresses. Chrome extension 0.6.3.

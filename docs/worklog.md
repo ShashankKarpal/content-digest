@@ -587,3 +587,13 @@ brief; docs and version 0.6.
 - tests/test_youtube_pending.py, 49 tests, red before the change except those
   that guard what must not change; 5 new brief tests; tests/test_youtube_blocked.py now covers the block with the title
   lookup refused too.
+
+## 2026-12-26 (the brief tries once more)
+
+- Why: at 07:00 that day the mail server's answer timed out and no brief was
+  sent.
+- `send_with_one_retry` in daily_brief.py: when the connection or the sign-in
+  fails, one more try after 5 minutes. Once the email has been handed over, a
+  failure stands, because a second try could deliver the brief twice. The log
+  now says which of the two it was.
+- 6 tests, 3 red on the old code.
